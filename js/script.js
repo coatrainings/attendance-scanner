@@ -812,7 +812,8 @@ function applyScannerTheme(t) {
     if (fam.length) {
       let link = oldLink;
       if (!link) { link = document.createElement("link"); link.id = "coa-theme-font"; link.rel = "stylesheet"; document.head.appendChild(link); }
-      link.href = "https://fonts.googleapis.com/css2?" + fam.map(f => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;600;700").join("&") + "&display=swap";
+      const href = "https://fonts.googleapis.com/css2?" + fam.map(f => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;600;700").join("&") + "&display=swap";
+      if (link.getAttribute("href") !== href) link.href = href;            // only when the fonts changed (the look is applied again every 30 seconds)
     } else if (oldLink) oldLink.remove();
     const css =
       ".clock-panel{border-color:" + A + " !important;box-shadow:0 0 0 4px rgba(" + rgb(A) + ",.12),0 6px 18px rgba(" + rgb(A) + ",.25) !important}" +
@@ -825,6 +826,6 @@ function applyScannerTheme(t) {
       "body,h2,h3,h4,.scanner-instruction,.digital-clock,.digital-date,.manual-modal h5,.manual-result-name,.manual-confirm-name{font-family:'" + XF + "',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}";
     let st = old;
     if (!st) { st = document.createElement("style"); st.id = "coa-theme"; document.head.appendChild(st); }
-    st.textContent = css;
+    if (st.textContent !== css) st.textContent = css;                      // only when the look changed
   } catch (err) { /* the normal look stays */ }
 }
