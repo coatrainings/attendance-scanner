@@ -172,8 +172,9 @@ async function syncOfflineQueue() {
 // UI & AUDIO FEEDBACK HELPERS
 // ====================================================
 
+let COA_SOUND = true;                                               // the console can turn the scan sounds off
 function playSuccess(msg) {
-  if (successAudio) {
+  if (successAudio && COA_SOUND) {
     successAudio.currentTime = 0;
     successAudio.play().catch(() => {});
   }
@@ -181,7 +182,7 @@ function playSuccess(msg) {
 }
 
 function playError(msg) {
-  if (errorAudio) {
+  if (errorAudio && COA_SOUND) {
     errorAudio.currentTime = 0;
     errorAudio.play().catch(() => {});
   }
@@ -740,7 +741,7 @@ const THEME_TITLE_FONTS = ["Cinzel", "Montserrat", "Playfair Display", "Poppins"
 const THEME_TEXT_FONTS = ["Inter", "Roboto", "Open Sans", "Lato", "Poppins", "Nunito", "Montserrat"];
 // The logos and the uploaded background come from the sheet itself (?assets=1), once each time they change (t.assetRev).
 // Only pictures (data:image/...) are accepted.
-const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "", bannerDay: "", bannerNight: "" };
+const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "" };
 function coaPic_(v) { return typeof v === "string" && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : ""; }
 function coaLoadAssets_(t) {
   if (!t || typeof t.assetRev !== "string" || COA_ASSETS.rev === t.assetRev || COA_ASSETS.loading) return;
@@ -749,22 +750,20 @@ function coaLoadAssets_(t) {
   fetch(SCRIPT_URL + sep + "assets=1&t=" + Date.now(), { redirect: "follow" }).then(r => r.json()).then(d => {
     const a = (d && d.assets) || {};
     COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg);
-    COA_ASSETS.bannerDay = coaPic_(a.bannerDay); COA_ASSETS.bannerNight = coaPic_(a.bannerNight);
     COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : t.assetRev;
     COA_ASSETS.loading = false;
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
-// The banner above the clock: the night version (blacklogo.png) in night mode, the day one (whitelogo.png.png) by day,
+// The banner above the clock: the night version (blacklogo.png) in night mode, the day one (whitelogo.png) by day,
 // from the assets/logos folder on GitHub; if the night one cannot be loaded, the day banner is used,
 // and if that is missing too, the picture is hidden (instead of showing its description text).
-const COA_BANNER = { day: ["assets/logos/whitelogo.png.png", "assets/logos/whitelogo.png", "assets/logos/darklogo.png"], night: ["assets/logos/blacklogo.png", "assets/logos/blacklogo.png.png"] };
+const COA_BANNER = { day: ["assets/logos/whitelogo.png"], night: ["assets/logos/blacklogo.png"] };
 function coaHeaderLogo_(night) {
   const hl = document.querySelector(".header-logo");
   if (!hl) return;
   if (!hl.dataset.orig) { hl.dataset.orig = hl.getAttribute("src") || ""; hl.setAttribute("alt", ""); }
-  // the banners uploaded on the console come first (sent by the sheet), then the ones on GitHub
-  const day = [COA_ASSETS.bannerDay].concat(COA_BANNER.day), list = (night ? [COA_ASSETS.bannerNight].concat(COA_BANNER.night) : []).concat(day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
+  const list = (night ? COA_BANNER.night : []).concat(COA_BANNER.day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
   const want = (night ? "night|" : "day|") + list[0].slice(0, 80) + list.length;
   if (hl.dataset.mode === want && hl.dataset.done) return;           // already showing the right one
   hl.dataset.mode = want; hl.dataset.done = "";
@@ -864,7 +863,7 @@ function applyScannerTheme(t) {
       const href = "https://fonts.googleapis.com/css2?" + fam.map(f => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;600;700").join("&") + "&display=swap";
       if (link.getAttribute("href") !== href) link.href = href;            // only when the fonts changed (the look is applied again every 30 seconds)
     } else if (oldLink) oldLink.remove();
-    const css =
+    let css =
       ".clock-panel{border-color:" + A + " !important;box-shadow:0 0 0 4px rgba(" + rgb(A) + ",.12),0 6px 18px rgba(" + rgb(A) + ",.25) !important}" +
       ".clock-panel .digital-date{background:" + A + " !important}" +
       ".clock-panel .digital-clock,.manual-modal h5,.manual-result-name,.manual-confirm-name{color:" + D + " !important}" +
@@ -873,6 +872,12 @@ function applyScannerTheme(t) {
       "#event-title{background:" + TB + " !important;color:" + TT + " !important;font-family:'" + TF + "',serif !important}" +
       "body::before{background:rgba(" + rgb(TN) + "," + (typeof t.tintAlpha === "number" && t.tintAlpha >= 0 && t.tintAlpha <= 0.95 ? t.tintAlpha : 0.65) + ") !important}" +
       "body,h2,h3,h4,.scanner-instruction,.digital-clock,.digital-date,.manual-modal h5,.manual-result-name,.manual-confirm-name{font-family:'" + XF + "',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}";
+    // title size, layout (a bigger clock for a projector, or a compact one) and sound, chosen on the console
+    const TS = { small: "clamp(1rem,0.9rem + 1vw,1.6rem)", smaller: "clamp(1.15rem,1rem + 1.4vw,2rem)", large: "clamp(1.8rem,1.5rem + 2.5vw,3.4rem)" }[t.titleSize];
+    const layoutCss = t.layout === "big" ? ".clock-panel .digital-clock{font-size:clamp(3rem,8vw,5.5rem) !important}.clock-panel .digital-date{font-size:1.4rem !important}.scanner-instruction{font-size:1.25rem !important}"
+      : t.layout === "compact" ? ".clock-panel .digital-clock{font-size:clamp(1.5rem,4vw,2rem) !important}.clock-panel .digital-date{font-size:.85rem !important}.scanner-card .card-body{padding:1rem !important}" : "";
+    css += (TS ? "#event-title{font-size:" + TS + " !important;line-height:1.25 !important}" : "") + layoutCss;
+    COA_SOUND = t.sound !== "off";
     let st = old;
     if (!st) { st = document.createElement("style"); st.id = "coa-theme"; document.head.appendChild(st); }
     if (st.textContent !== css) st.textContent = css;                      // only when the look changed
