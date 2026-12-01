@@ -807,7 +807,9 @@ async function startCamera(cameraId) {
 // the list of cameras (shown only when there is more than one), and the mirror look for a front camera
 async function coaFillCameraList_() {
   const sel = coaEl("cam-select"), rd = coaEl("reader");
-  let cams = []; try { cams = await Html5Qrcode.getCameras(); } catch (e) { cams = []; }
+  // the browser's own list (the QR library's list would open the camera a second time, which many phones refuse while it is in use)
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput").map(d => ({ id: d.deviceId, label: d.label })); } catch (e) { cams = []; }
   let active = ""; try { const tr = coaReader.getRunningTrackSettings ? coaReader.getRunningTrackSettings() : null; active = tr && tr.deviceId ? tr.deviceId : ""; } catch (e) { active = ""; }
   const cur = cams.filter(c => c.id === active)[0];
   const back = cur ? /back|rear|environment/i.test(cur.label || "") : COA_HANDHELD;   // only a front camera is shown as a mirror
