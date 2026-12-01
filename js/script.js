@@ -754,15 +754,29 @@ function coaLoadAssets_(t) {
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
-// The banner above the clock: the night version (assets/logos/blacklogo.png) in night mode, the normal one by day.
-// If the night picture cannot be loaded, the normal one stays.
+// The banner above the clock: the night version (blacklogo.png) in night mode, the normal one (darklogo.png) by day.
+// Each is looked for in assets/logos/ and then assets/logo/; if neither can be loaded, the day banner is used,
+// and if that is missing too, the picture is hidden (instead of showing its description text).
+const COA_BANNER = { day: ["assets/logos/darklogo.png", "assets/logo/darklogo.png"], night: ["assets/logos/blacklogo.png", "assets/logo/blacklogo.png"] };
 function coaHeaderLogo_(night) {
   const hl = document.querySelector(".header-logo");
   if (!hl) return;
-  if (!hl.dataset.day) hl.dataset.day = hl.getAttribute("src") || "";
-  const want = night ? "assets/logos/blacklogo.png" : hl.dataset.day;
-  hl.onerror = function () { if (hl.getAttribute("src") !== hl.dataset.day) hl.setAttribute("src", hl.dataset.day); };
-  if (want && hl.getAttribute("src") !== want) hl.setAttribute("src", want);
+  if (!hl.dataset.orig) { hl.dataset.orig = hl.getAttribute("src") || ""; hl.setAttribute("alt", ""); }
+  const want = night ? "night" : "day";
+  if (hl.dataset.mode === want && hl.dataset.done) return;           // already showing the right one
+  const list = (night ? COA_BANNER.night : []).concat(COA_BANNER.day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
+  hl.dataset.mode = want; hl.dataset.done = "";
+  let i = 0;
+  const tryNext = () => {
+    if (hl.dataset.mode !== want) return;                              // the mode changed meanwhile
+    if (i >= list.length) { hl.style.visibility = "hidden"; hl.dataset.done = "1"; return; }
+    const src = list[i++];
+    hl.onerror = tryNext;
+    hl.onload = () => { hl.style.visibility = ""; hl.dataset.done = "1"; };
+    if (hl.getAttribute("src") === src && hl.complete && hl.naturalWidth) { hl.style.visibility = ""; hl.dataset.done = "1"; return; }
+    hl.setAttribute("src", src);
+  };
+  tryNext();
 }
 function applyScannerTheme(t) {
   try {
