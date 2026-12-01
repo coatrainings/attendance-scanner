@@ -88,10 +88,10 @@ function sendScanToBackend(scanData) {
     })
     .then(data => {
       if (data.status === "success") {
-        playSuccess(data.message);
+        playSuccess(data.message, { person: data.person || { id: scanData.id } });
         refreshAttendanceCount();
       } else {
-        playError(data.message || "ID Not Found or Cooldown Active");
+        playError(data.message || "ID Not Found or Cooldown Active", { person: data.person });
       }
     })
     .catch(err => {
@@ -104,7 +104,7 @@ function saveToOfflineQueue(scanData) {
   offlineQueue.push(scanData);
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
   
-  playSuccess(`Offline: Saved ID ${scanData.id} locally`);
+  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: { id: scanData.id } });
   updateNetworkUI();
 }
 
@@ -155,9 +155,9 @@ async function syncOfflineQueue() {
     }
 
     if (skipped === 0) {
-      playSuccess(`All offline scans successfully synced! (${synced})`);
+      playSuccess(`All ${synced} scan(s) saved on this device were sent to the sheet.`, { title: "Back Online", keep: true });
     } else {
-      playSuccess(`Synced ${synced} offline scan(s). ${skipped} skipped (duplicate or ID not found).`);
+      playSuccess(`${synced} scan(s) saved on this device were sent. ${skipped} skipped (already logged or not in the Masterlist).`, { title: "Back Online", keep: true });
     }
     refreshAttendanceCount();
   } catch (err) {
@@ -173,82 +173,117 @@ async function syncOfflineQueue() {
 // ====================================================
 
 let COA_SOUND = true;                                               // the console can turn the scan sounds off
-function playSuccess(msg) {
+function playSuccess(msg, o) {
   if (successAudio && COA_SOUND) {
     successAudio.currentTime = 0;
     successAudio.play().catch(() => {});
   }
-  displayResultOnScreen(msg, "text-success");
+  showScanResult(Object.assign({ kind: "success", msg: msg }, o || {}));
 }
 
-function playError(msg) {
+function playError(msg, o) {
   if (errorAudio && COA_SOUND) {
     errorAudio.currentTime = 0;
     errorAudio.play().catch(() => {});
   }
-  displayResultOnScreen(msg, "text-danger");
+  showScanResult(Object.assign({ kind: "error", msg: msg }, o || {}));
 }
 
-function displayResultOnScreen(msg, textClass) {
-  const idleNotice = document.getElementById("idle-notice");
-  const resultBox = document.getElementById("scan-result");
-
-  if (!resultBox) return;
-
-  // Clear any pending timeout from previous scans
-  if (resultDisplayTimeout) {
-    clearTimeout(resultDisplayTimeout);
+// ---- the result of a scan on the left of the screen: the colored card (what happened) and the participant's details
+const COA_IDLE = { title: "Ready to Scan", msg: "Show the QR code to the camera." };
+let coaStatusTimer = null, coaPersonTimer = null;
+function coaEl(id) { return document.getElementById(id); }
+function coaStrip_(html) { const d = document.createElement("div"); d.innerHTML = String(html || ""); return (d.textContent || "").replace(/\s+/g, " ").trim(); }
+// only the simple formatting the sheet sends (bold, small, line breaks) is kept
+function coaSafeHtml_(html) {
+  return String(html || "").replace(/<(?!\/?(strong|b|small|br)\s*\/?>)[^>]*>/gi, "");
+}
+function coaWhen_(d) {
+  d = d || new Date();
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) + " • " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+// a title for the messages of the sheet that have none
+function coaTitleFor_(kind, msg) {
+  const t = coaStrip_(msg);
+  if (kind === "success") return "Attendance Recorded";
+  if (/already logged/i.test(t)) return "Already Logged";
+  if (/not found|not in the masterlist/i.test(t)) return "Not in the Masterlist";
+  if (/internet|connection/i.test(t)) return "Connection Problem";
+  return kind === "warn" ? "Please Note" : "Scan Not Recorded";
+}
+function coaSetStatus_(kind, title, msgHtml) {
+  const card = coaEl("scan-status"); if (!card) return;
+  card.className = "status-card " + kind;
+  void card.offsetWidth; if (kind !== "idle") card.classList.add("pop");
+  coaEl("st-title").textContent = title;
+  coaEl("st-msg").innerHTML = msgHtml;
+}
+function coaSetPerson_(p, when) {
+  const nm = coaEl("pi-name"), of = coaEl("pi-office"), tm = coaEl("pi-time"); if (!nm) return;
+  if (!p) {
+    nm.textContent = "Waiting for a scan"; nm.classList.add("waiting");
+    of.textContent = "The participant’s name and office appear here.";
+    tm.textContent = "—";
+    return;
   }
-
-  // Hide idle message and show result box
-  if (idleNotice) idleNotice.style.display = "none";
-  
-  const alertClass = textClass.includes("success") ? "alert-success" : "alert-danger";
-  resultBox.className = `alert ${alertClass} fw-bold text-center w-100 my-2 shadow-sm fs-5`;
-  resultBox.innerHTML = msg;
-  resultBox.style.display = "block";
-
-  // Auto-disappear after 4 seconds and return to idle state
-  resultDisplayTimeout = setTimeout(() => {
-    resultBox.style.display = "none";
-    resultBox.innerHTML = "";
-    if (idleNotice) idleNotice.style.display = "block";
-  }, 4000);
+  nm.classList.remove("waiting");
+  nm.textContent = p.name || ("Participant No. " + (p.id || "?"));
+  of.textContent = p.office || (p.id ? "Participant No. " + p.id : "");
+  tm.textContent = when ? coaWhen_(when) : coaWhen_();
 }
+// o: { kind: success | error | warn | info, title, msg (simple HTML from the sheet), person: { id, name, office }, keep }
+function showScanResult(o) {
+  const kind = o.kind === "info" ? "success" : (o.kind || "success");
+  const msg = String(o.msg || "");
+  let person = o.person || null;
+  if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
+    const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
+  }
+  coaSetStatus_(kind, o.title || coaTitleFor_(kind, msg), coaSafeHtml_(kind === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, "")) || "&nbsp;");
+  if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
+  else if (person && person.name) coaSetPerson_(person, null);
+  clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
+  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), o.keep ? 8000 : 5000);
+  coaPersonTimer = setTimeout(() => coaSetPerson_(null), 15000);            // the name stays a little longer, then the card is cleared
+}
+// kept for older code that still calls it
+function displayResultOnScreen(msg, textClass) { showScanResult({ kind: String(textClass).indexOf("success") >= 0 ? "success" : "error", msg: msg }); }
 
 function updateNetworkUI() {
   if (!queueBadge) return;
-
-  if (!navigator.onLine) {
-    queueBadge.className = "badge bg-warning text-dark px-3 py-2";
-    queueBadge.innerHTML = `⚠️ Offline Mode (${offlineQueue.length} Queued)`;
-  } else if (offlineQueue.length > 0) {
-    queueBadge.className = "badge bg-info text-dark px-3 py-2";
-    queueBadge.innerHTML = `🔄 Syncing ${offlineQueue.length} Scans...`;
-  } else {
-    queueBadge.className = "badge bg-success px-3 py-2";
-    queueBadge.innerHTML = `✓ Online & Synced`;
-  }
+  const set = (cls, text) => { queueBadge.className = "net-pill " + cls; queueBadge.innerHTML = "<i></i><span></span>"; queueBadge.lastChild.textContent = text; };
+  if (!navigator.onLine) set("offline", offlineQueue.length ? "Offline • " + offlineQueue.length + " saved" : "Offline");
+  else if (offlineQueue.length > 0) set("syncing", "Sending " + offlineQueue.length + "...");
+  else set("online", "Online");
 }
 
-// Updates the "Present today: X / Y" counter from the server
+// The numbers (Registered, Present, Absent), the title and the look, from the sheet; every 30 seconds
 async function refreshAttendanceCount() {
-  const presentEl = document.getElementById("counter-present");
-  const totalEl = document.getElementById("counter-total");
-  if (!presentEl || !totalEl || !navigator.onLine) return;
-
+  if (!navigator.onLine) return;
   try {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
     const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now(), { redirect: "follow" });
     const data = await res.json();
-    if (typeof applyScannerTheme === "function" && "theme" in data) applyScannerTheme(data.theme);
+    if ("theme" in data) applyScannerTheme(data.theme);
+    const titleEl = coaEl("event-title");
+    if (titleEl) { const tt = String(data.title || "").trim() || "Seminar Attendance Scanner"; if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
     if (typeof data.present === "number" && typeof data.total === "number") {
-      presentEl.textContent = data.present;
-      totalEl.textContent = data.total;
+      coaEl("counter-present").textContent = data.present;
+      coaEl("counter-total").textContent = data.total;
+      coaEl("counter-absent").textContent = Math.max(0, data.total - data.present);
     }
   } catch (err) {
-    console.warn("Could not refresh attendance counter:", err);
+    console.warn("Could not refresh the attendance numbers:", err);
+    const titleEl = coaEl("event-title");
+    if (titleEl && /^Loading/.test(titleEl.textContent)) titleEl.textContent = "Seminar Attendance Scanner";
   }
+}
+
+// ---- the clock and the date (the computer's own time)
+function updateClockAndDate() {
+  const now = new Date(), c = coaEl("digital-clock"), d = coaEl("digital-date");
+  if (c) c.textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  if (d) { const t = now.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" }); if (d.textContent !== t) d.textContent = t; }
 }
 
 // ====================================================
@@ -476,7 +511,7 @@ async function confirmManual() {
 
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message);
+      playSuccess(result.message, { title: "Checked In", person: result.person || manualSelected });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       // The code stopped being valid (changed or locked out): ask for it again
@@ -532,7 +567,7 @@ async function saveWalkIn() {
     if (result.status === "success") {
       if (result.participant) manualParticipants.push(result.participant);
       closeManualModal();
-      playSuccess(result.message);
+      playSuccess(result.message, { title: "Walk-in Checked In", person: result.person || result.participant });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       lockManual();
@@ -649,7 +684,7 @@ async function confirmVoid() {
     });
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message);
+      playSuccess(result.message, { kind: "info", title: "Scan Voided" });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       lockManual();
@@ -715,32 +750,87 @@ document.addEventListener("DOMContentLoaded", () => {
   // Manual check-in button & window
   initManualCheckin();
 
-  // Live counter: load once now, then refresh every 30 seconds
+  // The clock, then the numbers, the title and the look (now, then every 30 seconds)
+  updateClockAndDate();
+  setInterval(updateClockAndDate, 1000);
   refreshAttendanceCount();
   setInterval(refreshAttendanceCount, 30000);
 
-  const html5QrcodeScanner = new Html5QrcodeScanner(
-    "reader",
-    { 
-      fps: 10, 
-      qrbox: { width: 250, height: 250 },
-      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-    },
-    false
-  );
-  html5QrcodeScanner.render(onScanSuccess, onScanError);
+  startCamera();
 });
+
+// ====================================================
+// THE CAMERA
+// The camera starts by itself (the browser asks once for permission). When the computer has more than one camera,
+// a small list under the camera picks another one; the choice is remembered on this device.
+// ====================================================
+let coaReader = null, coaCamBusy = false;
+const COA_CAM_KEY = "coaCameraId";
+// a phone or tablet (touch screen): the back camera, to scan the participant's QR code; a laptop or desktop: its webcam
+const COA_HANDHELD = (function () { try { return window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) <= 1100; } catch (e) { return false; } })();
+const COA_FACING = COA_HANDHELD ? "environment" : "user";
+function coaCamStatus_(cls, text) {
+  const el = coaEl("cam-status"); if (!el) return;
+  el.className = "cam-status " + cls; el.lastChild.textContent = text;
+}
+function coaCamMessage_(html, retry) {
+  const box = coaEl("cam-msg"); if (!box) return;
+  if (!html) { box.hidden = true; box.innerHTML = ""; return; }
+  box.innerHTML = "<div>" + html + "</div>" + (retry ? '<button type="button">Try again</button>' : "");
+  box.hidden = false;
+  const b = box.querySelector("button"); if (b) b.onclick = () => startCamera();
+}
+async function startCamera(cameraId) {
+  if (coaCamBusy) return;
+  if (typeof Html5Qrcode === "undefined") { coaCamStatus_("blocked", "Camera not available"); coaCamMessage_("The QR reader could not be loaded. Check the internet connection, then reload the page.", false); return; }
+  coaCamBusy = true;
+  coaCamStatus_("starting", "Starting the camera...");
+  coaCamMessage_("");
+  try {
+    if (!coaReader) coaReader = new Html5Qrcode("reader", { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    try { if (coaReader.isScanning) await coaReader.stop(); } catch (e) { /* already stopped */ }
+    let saved = ""; try { saved = localStorage.getItem(COA_CAM_KEY) || ""; } catch (e) { saved = ""; }
+    const want = cameraId || saved;
+    const cfg = { fps: 10, disableFlip: false };
+    try { await coaReader.start(want ? { deviceId: { exact: want } } : { facingMode: COA_FACING }, cfg, onScanSuccess, onScanError); }
+    catch (e1) { if (!want) throw e1; await coaReader.start({ facingMode: COA_FACING }, cfg, onScanSuccess, onScanError); }   // the saved camera is gone: the usual one
+    coaCamStatus_("ready", "Camera Ready");
+    coaFillCameraList_();
+  } catch (err) {
+    const t = String(err && (err.name || err.message) || err);
+    const blocked = /NotAllowed|Permission|denied/i.test(t), none = /NotFound|Requested device not found|OverconstrainedError/i.test(t);
+    coaCamStatus_("blocked", blocked ? "Camera blocked" : none ? "No camera found" : "Camera problem");
+    coaCamMessage_(blocked ? "The browser is not allowed to use the camera.<br>Click the camera icon in the address bar, choose <b>Allow</b>, then press Try again."
+      : none ? "No camera was found. Connect a webcam, then press Try again." : "The camera could not start (" + t.replace(/[<>&]/g, "") + ").<br>Close other apps that use the camera, then press Try again.", true);
+  } finally { coaCamBusy = false; }
+}
+// the list of cameras (shown only when there is more than one), and the mirror look for a front camera
+async function coaFillCameraList_() {
+  const sel = coaEl("cam-select"), rd = coaEl("reader");
+  let cams = []; try { cams = await Html5Qrcode.getCameras(); } catch (e) { cams = []; }
+  let active = ""; try { const tr = coaReader.getRunningTrackSettings ? coaReader.getRunningTrackSettings() : null; active = tr && tr.deviceId ? tr.deviceId : ""; } catch (e) { active = ""; }
+  const cur = cams.filter(c => c.id === active)[0];
+  const back = cur ? /back|rear|environment/i.test(cur.label || "") : COA_HANDHELD;   // only a front camera is shown as a mirror
+  if (rd) rd.classList.toggle("mirror", !back);
+  if (!sel) return;
+  if (cams.length < 2) { sel.hidden = true; return; }
+  sel.innerHTML = "";
+  cams.forEach((c, i) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.label || ("Camera " + (i + 1)); if (c.id === active) o.selected = true; sel.appendChild(o); });
+  sel.hidden = false;
+  sel.onchange = () => { try { localStorage.setItem(COA_CAM_KEY, sel.value); } catch (e) { /* not remembered */ } startCamera(sel.value); };
+}
 
 
 // ====================================================
-// OPTIONAL LOOK (colors and fonts) chosen by the coordinator in the Coordinator Console
-// The sheet sends a "theme" with the title. Only colors and fonts change: the layout and the sizes stay as they are.
-// Everything received is checked here (hex colors and a fixed list of fonts) before it is used.
+// THE LOOK CHOSEN ON THE COORDINATOR CONSOLE (Customize Scanner)
+// The sheet sends a "theme" with the title every 30 seconds. It only changes the colors, fonts, title size, layout,
+// logos, background, night mode and sound: style.css holds the page itself and reads these values as variables.
+// Everything received is checked here (hex colors, a fixed list of fonts, pictures only) before it is used.
 // ====================================================
 const THEME_TITLE_FONTS = ["Cinzel", "Montserrat", "Playfair Display", "Poppins", "Roboto Slab", "Merriweather", "Oswald", "Lato"];
 const THEME_TEXT_FONTS = ["Inter", "Roboto", "Open Sans", "Lato", "Poppins", "Nunito", "Montserrat"];
+const THEME_PRELOADED_FONTS = ["Inter", "Merriweather"];          // already loaded by index.html
 // The logos and the uploaded background come from the sheet itself (?assets=1), once each time they change (t.assetRev).
-// Only pictures (data:image/...) are accepted.
 const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "" };
 function coaPic_(v) { return typeof v === "string" && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : ""; }
 function coaLoadAssets_(t) {
@@ -755,131 +845,77 @@ function coaLoadAssets_(t) {
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
-// The banner above the clock: the night version (blacklogo.png) in night mode, the day one (whitelogo.png) by day,
-// from the assets/logos folder on GitHub; if the night one cannot be loaded, the day banner is used,
-// and if that is missing too, the picture is hidden (instead of showing its description text).
-const COA_BANNER = { day: ["assets/logos/whitelogo.png"], night: ["assets/logos/blacklogo.png"] };
-function coaHeaderLogo_(night) {
-  const hl = document.querySelector(".header-logo");
-  if (!hl) return;
-  if (!hl.dataset.orig) { hl.dataset.orig = hl.getAttribute("src") || ""; hl.setAttribute("alt", ""); }
-  const list = (night ? COA_BANNER.night : []).concat(COA_BANNER.day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
-  const want = (night ? "night|" : "day|") + list[0].slice(0, 80) + list.length;
-  if (hl.dataset.mode === want && hl.dataset.done) return;           // already showing the right one
-  hl.dataset.mode = want; hl.dataset.done = "";
-  let i = 0;
-  const tryNext = () => {
-    if (hl.dataset.mode !== want) return;                              // the mode changed meanwhile
-    if (i >= list.length) { hl.style.visibility = "hidden"; hl.dataset.done = "1"; return; }
-    const src = list[i++];
-    hl.onerror = tryNext;
-    hl.onload = () => { hl.style.visibility = ""; hl.dataset.done = "1"; };
-    if (hl.getAttribute("src") === src && hl.complete && hl.naturalWidth) { hl.style.visibility = ""; hl.dataset.done = "1"; return; }
-    hl.setAttribute("src", src);
-  };
-  tryNext();
+function coaStyle_(id, css) {                                       // one <style> per part; rewritten only when it changed
+  let st = document.getElementById(id);
+  if (!css) { if (st) st.remove(); return; }
+  if (!st) { st = document.createElement("style"); st.id = id; document.head.appendChild(st); }
+  if (st.textContent !== css) st.textContent = css;
+}
+function coaIsNight_(t) {
+  const today = new Date().toDateString();
+  let dev = ""; try { const v = String(localStorage.getItem("coaNight") || "").split("|"); dev = v[1] === today ? v[0] : ""; } catch (e) { dev = ""; }   // the moon button counts for today only
+  const mode = t && (t.night === "on" || t.night === "auto") ? t.night : "off", h = new Date().getHours();
+  return dev === "on" ? true : dev === "off" ? false : (mode === "on" || (mode === "auto" && (h >= 18 || h < 6)));
+}
+function coaNightButton_(night) {
+  let b = document.getElementById("coa-night-btn");
+  if (!b) {
+    b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button";
+    b.onclick = function () {
+      const on = !document.body.classList.contains("coa-night");
+      try { localStorage.setItem("coaNight", (on ? "on" : "off") + "|" + new Date().toDateString()); } catch (e) { /* not saved */ }
+      document.body.classList.toggle("coa-night", on); coaNightButton_(on);
+    };
+    (document.getElementById("coa-night-slot") || document.body).appendChild(b);
+  }
+  b.textContent = night ? "☀" : "☾"; b.title = night ? "Back to the day look" : "Night mode";
 }
 function applyScannerTheme(t) {
   try {
     window.__coaTheme = t;
     coaLoadAssets_(t);
-    const old = document.getElementById("coa-theme"), oldLink = document.getElementById("coa-theme-font");
-    // the logos at the sides of the screen: one standard size for every logo, on a white badge or plain (the styles live here so they always travel with this file)
-    if (!document.getElementById("coa-logo-css")) {
-      const ls = document.createElement("style"); ls.id = "coa-logo-css";
-      ls.textContent =
-        ".title-row{display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.title-row #event-title{margin:0}" +
-        ".title-row .side-logo{width:96px;height:96px;object-fit:contain;box-sizing:border-box}.title-row .side-logo[hidden]{display:none !important}" +
-        ".title-row .side-logo.badge{background:rgba(255,255,255,.95);border-radius:22px;padding:10px;box-shadow:0 6px 22px rgba(0,0,0,.35)}" +
-        ".title-row .side-logo.plain{filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}" +
-        "@media (min-width:1100px){.title-row .side-logo{position:fixed;top:50%;transform:translateY(-50%);width:clamp(140px,13vw,210px);height:clamp(140px,13vw,210px);z-index:5}" +
-        ".title-row #logo-office{left:2.5vw}.title-row #logo-agency{right:2.5vw}}";
-      document.head.appendChild(ls);
-    }
-    // the background chosen in the console: a picture on GitHub (assets/background), a plain color, or the coordinator's own picture (from Drive).
-    // Nothing chosen = the original picture.
-    (function () {
-      let bs = document.getElementById("coa-bg-css");
-      let css = "";
-      if (t && t.bgMode === "color" && /^#[0-9a-fA-F]{6}$/.test(String(t.bgColor || ""))) css = "body{background-image:none !important;background-color:" + t.bgColor + " !important}";
-      else if (t && t.bgMode === "upload" && COA_ASSETS.bg && typeof t.assetRev === "string") css = "body{background-image:url('" + COA_ASSETS.bg + "') !important}";
-      else if (t && t.bgMode === "upload" && typeof t.assetRev === "string") css = "";   // the picture is still on its way from the sheet
-      else if (t && t.bgMode === "upload" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(String(t.bgUpload || ""))) css = "body{background-image:url('" + t.bgUpload + "') !important}";
-      else if (t && typeof t.background === "string" && /^[\w][\w .()-]{0,80}\.(png|jpe?g|webp)$/i.test(t.background)) css = "body{background-image:url('" + new URL("assets/background/" + encodeURIComponent(t.background), document.baseURI).href + "') !important}";
-      if (!css) { if (bs) bs.remove(); return; }
-      if (!bs) { bs = document.createElement("style"); bs.id = "coa-bg-css"; document.head.appendChild(bs); }
-      if (bs.textContent !== css) bs.textContent = css;
-    })();
-    // night mode: a dark look for dim venues. The console sets off / on / automatic; the moon button on a device overrides it for that device.
-    (function () {
-      if (!document.getElementById("coa-night-css")) {
-        const ns = document.createElement("style"); ns.id = "coa-night-css";
-        ns.textContent =
-          "body.coa-night::before{background:rgba(2,6,23,.9) !important}" +
-          "body.coa-night #event-title{background:#111827 !important;color:#e5e7eb !important}" +
-          "body.coa-night .scanner-card,body.coa-night .card{background-color:rgba(17,24,39,.96) !important;color:#e5e7eb !important}" +
-          "body.coa-night h2,body.coa-night h3,body.coa-night h4,body.coa-night .scanner-instruction,body.coa-night label,body.coa-night .text-muted{color:#cbd5e1 !important}" +
-          "body.coa-night .clock-panel{background:#0f172a !important}body.coa-night .clock-panel .digital-clock{color:#93c5fd !important}" +
-          "body.coa-night .manual-modal{background:#111827 !important;color:#e5e7eb !important}body.coa-night .manual-modal h5,body.coa-night .manual-result-name,body.coa-night .manual-confirm-name{color:#e5e7eb !important}" +
-          "body.coa-night .manual-modal input,body.coa-night .manual-modal select{background:#0b1220 !important;color:#e5e7eb !important;border-color:#374151 !important}" +
-          "body.coa-night .manual-result{background:#1f2937 !important;color:#e5e7eb !important;border-color:#374151 !important}body.coa-night .manual-result-meta,body.coa-night .manual-hint{color:#94a3b8 !important}" +
-          "body.coa-night .manual-footer{color:#cbd5e1 !important}body.coa-night .side-logo{filter:brightness(.85)}" +
-          "#coa-night-btn{position:fixed;left:12px;bottom:12px;z-index:20;width:42px;height:42px;border-radius:50%;border:0;background:rgba(15,23,42,.8);color:#fff;font-size:20px;line-height:42px;padding:0;box-shadow:0 4px 12px rgba(0,0,0,.4);cursor:pointer}";
-        document.head.appendChild(ns);
-      }
-      const today = new Date().toDateString();
-      let dev = ""; try { const v = String(localStorage.getItem("coaNight") || "").split("|"); dev = v[1] === today ? v[0] : ""; } catch (e) { dev = ""; }   // the moon button counts for today only
-      const mode = t && (t.night === "on" || t.night === "auto") ? t.night : "off", h = new Date().getHours();
-      const night = dev === "on" ? true : dev === "off" ? false : (mode === "on" || (mode === "auto" && (h >= 18 || h < 6)));
-      document.body.classList.toggle("coa-night", night);
-      coaHeaderLogo_(night);
-      let b = document.getElementById("coa-night-btn");
-      if (!b) {
-        b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button";
-        b.onclick = function () { const on = !document.body.classList.contains("coa-night"); try { localStorage.setItem("coaNight", (on ? "on" : "off") + "|" + new Date().toDateString()); } catch (e) { /* not saved */ } document.body.classList.toggle("coa-night", on); coaHeaderLogo_(on); b.textContent = on ? "\u2600" : "\u263E"; b.title = on ? "Back to the day look" : "Night mode"; };
-        document.body.appendChild(b);
-      }
-      b.textContent = night ? "\u2600" : "\u263E"; b.title = night ? "Back to the day look" : "Night mode";
-    })();
-    [["logo-office", "logoOffice"], ["logo-agency", "logoAgency"]].forEach(function (p) {
-      const el = document.getElementById(p[0]); if (!el) return;
+    const ok = t && typeof t === "object";
+    // ---- the background: a picture on GitHub (assets/background), a plain color, or the coordinator's own picture. Nothing chosen = the default picture.
+    let bg = "";
+    if (ok && t.bgMode === "color" && /^#[0-9a-fA-F]{6}$/.test(String(t.bgColor || ""))) bg = ":root{--coa-bg-img:none}body{background-color:" + t.bgColor + " !important}";
+    else if (ok && t.bgMode === "upload" && typeof t.assetRev === "string") bg = COA_ASSETS.bg ? ":root{--coa-bg-img:url('" + COA_ASSETS.bg + "')}" : "";
+    else if (ok && typeof t.background === "string" && /^[\w][\w .()-]{0,80}\.(png|jpe?g|webp)$/i.test(t.background)) bg = ":root{--coa-bg-img:url('" + new URL("assets/background/" + encodeURIComponent(t.background), document.baseURI).href + "')}";
+    coaStyle_("coa-bg-css", bg);
+    // ---- night mode (off / always / automatic from 6 PM); the moon button on a device overrides it for that device, today
+    const night = coaIsNight_(t);
+    document.body.classList.toggle("coa-night", night);
+    coaNightButton_(night);
+    // ---- the logos: our office on the left of the title, the agency on the right
+    [["logo-office", "slot-office", "logoOffice"], ["logo-agency", "slot-agency", "logoAgency"]].forEach(function (p) {
+      const el = document.getElementById(p[0]), slot = document.getElementById(p[1]); if (!el) return;
       const fromSheet = p[0] === "logo-office" ? COA_ASSETS.office : COA_ASSETS.agency;
-      const u = !t || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
-        : (typeof t[p[1]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[1]]) ? t[p[1]] : "");   // an older sheet: the Drive link
-      el.classList.toggle("badge", !!t && t.logoMode !== "plain");
-      el.classList.toggle("plain", !!t && t.logoMode === "plain");
-      el.onerror = function () { el.hidden = true; el.removeAttribute("src"); };
+      const u = !ok || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
+        : (typeof t[p[2]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[2]]) ? t[p[2]] : "");   // an older sheet: the Drive link
+      el.onerror = function () { el.hidden = true; el.removeAttribute("src"); if (slot) slot.hidden = true; };
       if (u) { if (el.getAttribute("src") !== u) el.setAttribute("src", u); el.hidden = false; } else { el.hidden = true; el.removeAttribute("src"); }
+      if (slot) slot.hidden = el.hidden;
     });
-    if (!t || typeof t !== "object") { if (old) old.remove(); if (oldLink) oldLink.remove(); return; }
+    // ---- layout and sound
+    const layout = ok && (t.layout === "big" || t.layout === "compact") ? t.layout : "standard";
+    document.body.classList.toggle("coa-layout-big", layout === "big");
+    document.body.classList.toggle("coa-layout-compact", layout === "compact");
+    COA_SOUND = !ok || t.sound !== "off";
+    if (!ok) { coaStyle_("coa-theme", ""); const l = document.getElementById("coa-theme-font"); if (l) l.remove(); return; }
+    // ---- colors and fonts
     const hex = (v, d) => (/^#[0-9a-fA-F]{6}$/.test(String(v || "")) ? String(v) : d);
     const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)).join(",");
-    const A = hex(t.accent, "#0d6efd"), D = hex(t.dark, "#0b2e6b"), TB = hex(t.titleBg, "#ffffff"), TT = hex(t.titleText, "#000000"), TN = hex(t.tint, "#0f172a");
-    const TF = THEME_TITLE_FONTS.indexOf(t.titleFont) >= 0 ? t.titleFont : "Cinzel", XF = THEME_TEXT_FONTS.indexOf(t.textFont) >= 0 ? t.textFont : "Inter";
-    const fam = [TF, XF].filter((f, i, a) => a.indexOf(f) === i && f !== "Inter" && f !== "Montserrat" && f !== "Cinzel");
+    const A = hex(t.accent, "#1e56c8"), D = hex(t.dark, "#0a2a66"), TB = hex(t.titleBg, "#0a2a66"), TT = hex(t.titleText, "#ffffff"), TN = hex(t.tint, "#eef3fa");
+    const TF = THEME_TITLE_FONTS.indexOf(t.titleFont) >= 0 ? t.titleFont : "Merriweather", XF = THEME_TEXT_FONTS.indexOf(t.textFont) >= 0 ? t.textFont : "Inter";
+    const fam = [TF, XF].filter((f, i, a) => a.indexOf(f) === i && THEME_PRELOADED_FONTS.indexOf(f) < 0);
+    let link = document.getElementById("coa-theme-font");
     if (fam.length) {
-      let link = oldLink;
       if (!link) { link = document.createElement("link"); link.id = "coa-theme-font"; link.rel = "stylesheet"; document.head.appendChild(link); }
-      const href = "https://fonts.googleapis.com/css2?" + fam.map(f => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;600;700").join("&") + "&display=swap";
-      if (link.getAttribute("href") !== href) link.href = href;            // only when the fonts changed (the look is applied again every 30 seconds)
-    } else if (oldLink) oldLink.remove();
-    let css =
-      ".clock-panel{border-color:" + A + " !important;box-shadow:0 0 0 4px rgba(" + rgb(A) + ",.12),0 6px 18px rgba(" + rgb(A) + ",.25) !important}" +
-      ".clock-panel .digital-date{background:" + A + " !important}" +
-      ".clock-panel .digital-clock,.manual-modal h5,.manual-result-name,.manual-confirm-name{color:" + D + " !important}" +
-      ".manual-modal{border-top-color:" + A + " !important}.manual-result:hover,.manual-result:focus{border-color:" + A + " !important}" +
-      ".btn-primary{--bs-btn-bg:" + A + ";--bs-btn-border-color:" + A + ";--bs-btn-hover-bg:" + A + ";--bs-btn-hover-border-color:" + A + ";--bs-btn-active-bg:" + A + ";--bs-btn-active-border-color:" + A + ";--bs-btn-disabled-bg:" + A + ";--bs-btn-disabled-border-color:" + A + "}" +
-      "#event-title{background:" + TB + " !important;color:" + TT + " !important;font-family:'" + TF + "',serif !important}" +
-      "body::before{background:rgba(" + rgb(TN) + "," + (typeof t.tintAlpha === "number" && t.tintAlpha >= 0 && t.tintAlpha <= 0.95 ? t.tintAlpha : 0.65) + ") !important}" +
-      "body,h2,h3,h4,.scanner-instruction,.digital-clock,.digital-date,.manual-modal h5,.manual-result-name,.manual-confirm-name{font-family:'" + XF + "',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}";
-    // title size, layout (a bigger clock for a projector, or a compact one) and sound, chosen on the console
-    const TS = { small: "clamp(1rem,0.9rem + 1vw,1.6rem)", smaller: "clamp(1.15rem,1rem + 1.4vw,2rem)", large: "clamp(1.8rem,1.5rem + 2.5vw,3.4rem)" }[t.titleSize];
-    const layoutCss = t.layout === "big" ? ".clock-panel .digital-clock{font-size:clamp(3rem,8vw,5.5rem) !important}.clock-panel .digital-date{font-size:1.4rem !important}.scanner-instruction{font-size:1.25rem !important}"
-      : t.layout === "compact" ? ".clock-panel .digital-clock{font-size:clamp(1.5rem,4vw,2rem) !important}.clock-panel .digital-date{font-size:.85rem !important}.scanner-card .card-body{padding:1rem !important}" : "";
-    css += (TS ? "#event-title{font-size:" + TS + " !important;line-height:1.25 !important}" : "") + layoutCss;
-    COA_SOUND = t.sound !== "off";
-    let st = old;
-    if (!st) { st = document.createElement("style"); st.id = "coa-theme"; document.head.appendChild(st); }
-    if (st.textContent !== css) st.textContent = css;                      // only when the look changed
-  } catch (err) { /* the normal look stays */ }
+      const href = "https://fonts.googleapis.com/css2?" + fam.map(f => "family=" + encodeURIComponent(f).replace(/%20/g, "+") + ":wght@400;600;700;800;900").join("&") + "&display=swap";
+      if (link.getAttribute("href") !== href) link.href = href;
+    } else if (link) link.remove();
+    const alpha = typeof t.tintAlpha === "number" && t.tintAlpha >= 0 && t.tintAlpha <= 0.95 ? t.tintAlpha : 0.85;
+    const TS = { small: "clamp(.9rem,.5rem + 1vw,1.45rem)", smaller: "clamp(.95rem,.5rem + 1.2vw,1.7rem)", large: "clamp(1.25rem,.6rem + 1.9vw,2.6rem)" }[t.titleSize];
+    coaStyle_("coa-theme", ":root{--coa-accent:" + A + ";--coa-accent-rgb:" + rgb(A) + ";--coa-dark:" + D + ";--coa-hdr:" + TB + ";--coa-hdr-text:" + TT +
+      ";--coa-tint-rgb:" + rgb(TN) + ";--coa-tint-a:" + alpha + ";--coa-title-font:'" + TF + "';--coa-text-font:'" + XF + "'" + (TS ? ";--coa-title-size:" + TS : "") + "}");
+  } catch (err) { /* the default look stays */ }
 }
