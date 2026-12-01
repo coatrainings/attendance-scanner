@@ -738,8 +738,36 @@ document.addEventListener("DOMContentLoaded", () => {
 // ====================================================
 const THEME_TITLE_FONTS = ["Cinzel", "Montserrat", "Playfair Display", "Poppins", "Roboto Slab", "Merriweather", "Oswald", "Lato"];
 const THEME_TEXT_FONTS = ["Inter", "Roboto", "Open Sans", "Lato", "Poppins", "Nunito", "Montserrat"];
+// The logos and the uploaded background come from the sheet itself (?assets=1), once each time they change (t.assetRev).
+// Only pictures (data:image/...) are accepted.
+const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "" };
+function coaPic_(v) { return typeof v === "string" && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : ""; }
+function coaLoadAssets_(t) {
+  if (!t || typeof t.assetRev !== "string" || COA_ASSETS.rev === t.assetRev || COA_ASSETS.loading) return;
+  COA_ASSETS.loading = true;
+  const sep = SCRIPT_URL.includes("?") ? "&" : "?";
+  fetch(SCRIPT_URL + sep + "assets=1&t=" + Date.now(), { redirect: "follow" }).then(r => r.json()).then(d => {
+    const a = (d && d.assets) || {};
+    COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg);
+    COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : t.assetRev;
+    COA_ASSETS.loading = false;
+    applyScannerTheme(window.__coaTheme);                          // shows them now
+  }).catch(() => { COA_ASSETS.loading = false; });
+}
+// The banner above the clock: the night version (assets/logos/blacklogo.png) in night mode, the normal one by day.
+// If the night picture cannot be loaded, the normal one stays.
+function coaHeaderLogo_(night) {
+  const hl = document.querySelector(".header-logo");
+  if (!hl) return;
+  if (!hl.dataset.day) hl.dataset.day = hl.getAttribute("src") || "";
+  const want = night ? "assets/logos/blacklogo.png" : hl.dataset.day;
+  hl.onerror = function () { if (hl.getAttribute("src") !== hl.dataset.day) hl.setAttribute("src", hl.dataset.day); };
+  if (want && hl.getAttribute("src") !== want) hl.setAttribute("src", want);
+}
 function applyScannerTheme(t) {
   try {
+    window.__coaTheme = t;
+    coaLoadAssets_(t);
     const old = document.getElementById("coa-theme"), oldLink = document.getElementById("coa-theme-font");
     // the logos at the sides of the screen: one standard size for every logo, on a white badge or plain (the styles live here so they always travel with this file)
     if (!document.getElementById("coa-logo-css")) {
@@ -759,6 +787,8 @@ function applyScannerTheme(t) {
       let bs = document.getElementById("coa-bg-css");
       let css = "";
       if (t && t.bgMode === "color" && /^#[0-9a-fA-F]{6}$/.test(String(t.bgColor || ""))) css = "body{background-image:none !important;background-color:" + t.bgColor + " !important}";
+      else if (t && t.bgMode === "upload" && COA_ASSETS.bg && typeof t.assetRev === "string") css = "body{background-image:url('" + COA_ASSETS.bg + "') !important}";
+      else if (t && t.bgMode === "upload" && typeof t.assetRev === "string") css = "";   // the picture is still on its way from the sheet
       else if (t && t.bgMode === "upload" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(String(t.bgUpload || ""))) css = "body{background-image:url('" + t.bgUpload + "') !important}";
       else if (t && typeof t.background === "string" && /^[\w][\w .()-]{0,80}\.(png|jpe?g|webp)$/i.test(t.background)) css = "body{background-image:url('" + new URL("assets/background/" + encodeURIComponent(t.background), document.baseURI).href + "') !important}";
       if (!css) { if (bs) bs.remove(); return; }
@@ -778,7 +808,7 @@ function applyScannerTheme(t) {
           "body.coa-night .manual-modal{background:#111827 !important;color:#e5e7eb !important}body.coa-night .manual-modal h5,body.coa-night .manual-result-name,body.coa-night .manual-confirm-name{color:#e5e7eb !important}" +
           "body.coa-night .manual-modal input,body.coa-night .manual-modal select{background:#0b1220 !important;color:#e5e7eb !important;border-color:#374151 !important}" +
           "body.coa-night .manual-result{background:#1f2937 !important;color:#e5e7eb !important;border-color:#374151 !important}body.coa-night .manual-result-meta,body.coa-night .manual-hint{color:#94a3b8 !important}" +
-          "body.coa-night .manual-footer{color:#cbd5e1 !important}body.coa-night .header-logo,body.coa-night .side-logo{filter:brightness(.8)}" +
+          "body.coa-night .manual-footer{color:#cbd5e1 !important}body.coa-night .side-logo{filter:brightness(.85)}" +
           "#coa-night-btn{position:fixed;left:12px;bottom:12px;z-index:20;width:42px;height:42px;border-radius:50%;border:0;background:rgba(15,23,42,.8);color:#fff;font-size:20px;line-height:42px;padding:0;box-shadow:0 4px 12px rgba(0,0,0,.4);cursor:pointer}";
         document.head.appendChild(ns);
       }
@@ -787,17 +817,20 @@ function applyScannerTheme(t) {
       const mode = t && (t.night === "on" || t.night === "auto") ? t.night : "off", h = new Date().getHours();
       const night = dev === "on" ? true : dev === "off" ? false : (mode === "on" || (mode === "auto" && (h >= 18 || h < 6)));
       document.body.classList.toggle("coa-night", night);
+      coaHeaderLogo_(night);
       let b = document.getElementById("coa-night-btn");
       if (!b) {
         b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button";
-        b.onclick = function () { const on = !document.body.classList.contains("coa-night"); try { localStorage.setItem("coaNight", (on ? "on" : "off") + "|" + new Date().toDateString()); } catch (e) { /* not saved */ } document.body.classList.toggle("coa-night", on); b.textContent = on ? "\u2600" : "\u263E"; b.title = on ? "Back to the day look" : "Night mode"; };
+        b.onclick = function () { const on = !document.body.classList.contains("coa-night"); try { localStorage.setItem("coaNight", (on ? "on" : "off") + "|" + new Date().toDateString()); } catch (e) { /* not saved */ } document.body.classList.toggle("coa-night", on); coaHeaderLogo_(on); b.textContent = on ? "\u2600" : "\u263E"; b.title = on ? "Back to the day look" : "Night mode"; };
         document.body.appendChild(b);
       }
       b.textContent = night ? "\u2600" : "\u263E"; b.title = night ? "Back to the day look" : "Night mode";
     })();
     [["logo-office", "logoOffice"], ["logo-agency", "logoAgency"]].forEach(function (p) {
       const el = document.getElementById(p[0]); if (!el) return;
-      const u = t && t.logoMode !== "off" && typeof t[p[1]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[1]]) ? t[p[1]] : "";
+      const fromSheet = p[0] === "logo-office" ? COA_ASSETS.office : COA_ASSETS.agency;
+      const u = !t || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
+        : (typeof t[p[1]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[1]]) ? t[p[1]] : "");   // an older sheet: the Drive link
       el.classList.toggle("badge", !!t && t.logoMode !== "plain");
       el.classList.toggle("plain", !!t && t.logoMode === "plain");
       el.onerror = function () { el.hidden = true; el.removeAttribute("src"); };
