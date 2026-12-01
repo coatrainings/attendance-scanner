@@ -740,7 +740,7 @@ const THEME_TITLE_FONTS = ["Cinzel", "Montserrat", "Playfair Display", "Poppins"
 const THEME_TEXT_FONTS = ["Inter", "Roboto", "Open Sans", "Lato", "Poppins", "Nunito", "Montserrat"];
 // The logos and the uploaded background come from the sheet itself (?assets=1), once each time they change (t.assetRev).
 // Only pictures (data:image/...) are accepted.
-const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "" };
+const COA_ASSETS = { rev: null, loading: false, office: "", agency: "", bg: "", bannerDay: "", bannerNight: "" };
 function coaPic_(v) { return typeof v === "string" && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(v) ? v : ""; }
 function coaLoadAssets_(t) {
   if (!t || typeof t.assetRev !== "string" || COA_ASSETS.rev === t.assetRev || COA_ASSETS.loading) return;
@@ -749,22 +749,24 @@ function coaLoadAssets_(t) {
   fetch(SCRIPT_URL + sep + "assets=1&t=" + Date.now(), { redirect: "follow" }).then(r => r.json()).then(d => {
     const a = (d && d.assets) || {};
     COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg);
+    COA_ASSETS.bannerDay = coaPic_(a.bannerDay); COA_ASSETS.bannerNight = coaPic_(a.bannerNight);
     COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : t.assetRev;
     COA_ASSETS.loading = false;
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
-// The banner above the clock: the night version (blacklogo.png) in night mode, the normal one (darklogo.png) by day.
-// Each is looked for in assets/logos/ and then assets/logo/; if neither can be loaded, the day banner is used,
+// The banner above the clock: the night version (blacklogo.png) in night mode, the day one (whitelogo.png.png) by day,
+// from the assets/logos folder on GitHub; if the night one cannot be loaded, the day banner is used,
 // and if that is missing too, the picture is hidden (instead of showing its description text).
-const COA_BANNER = { day: ["assets/logos/darklogo.png", "assets/logo/darklogo.png"], night: ["assets/logos/blacklogo.png", "assets/logo/blacklogo.png"] };
+const COA_BANNER = { day: ["assets/logos/whitelogo.png.png", "assets/logos/whitelogo.png", "assets/logos/darklogo.png"], night: ["assets/logos/blacklogo.png", "assets/logos/blacklogo.png.png"] };
 function coaHeaderLogo_(night) {
   const hl = document.querySelector(".header-logo");
   if (!hl) return;
   if (!hl.dataset.orig) { hl.dataset.orig = hl.getAttribute("src") || ""; hl.setAttribute("alt", ""); }
-  const want = night ? "night" : "day";
+  // the banners uploaded on the console come first (sent by the sheet), then the ones on GitHub
+  const day = [COA_ASSETS.bannerDay].concat(COA_BANNER.day), list = (night ? [COA_ASSETS.bannerNight].concat(COA_BANNER.night) : []).concat(day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
+  const want = (night ? "night|" : "day|") + list[0].slice(0, 80) + list.length;
   if (hl.dataset.mode === want && hl.dataset.done) return;           // already showing the right one
-  const list = (night ? COA_BANNER.night : []).concat(COA_BANNER.day, hl.dataset.orig ? [hl.dataset.orig] : []).filter((x, i, a) => x && a.indexOf(x) === i);
   hl.dataset.mode = want; hl.dataset.done = "";
   let i = 0;
   const tryNext = () => {
