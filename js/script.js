@@ -267,6 +267,11 @@ async function refreshAttendanceCount() {
     if ("theme" in data) applyScannerTheme(data.theme);
     const titleEl = coaEl("event-title");
     if (titleEl) { const tt = String(data.title || "").trim() || "Seminar Attendance Scanner"; if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
+    // the log-in / log-out times set on the Home page, under "Ready to Scan"
+    const sched = typeof data.schedule === "string" ? data.schedule.replace(/[<>&]/g, "").slice(0, 120) : "";
+    COA_IDLE.msg = "Show the QR code to the camera." + (sched ? "<br><small>" + sched + "</small>" : "");
+    const card = coaEl("scan-status");
+    if (card && card.classList.contains("idle")) coaEl("st-msg").innerHTML = COA_IDLE.msg;
     if (typeof data.present === "number" && typeof data.total === "number") {
       coaEl("counter-present").textContent = data.present;
       coaEl("counter-total").textContent = data.total;
