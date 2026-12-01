@@ -753,13 +753,17 @@ function applyScannerTheme(t) {
         ".title-row #logo-office{left:2.5vw}.title-row #logo-agency{right:2.5vw}}";
       document.head.appendChild(ls);
     }
-    // the background picture chosen in the console (a file in assets/background); none chosen = the original picture
+    // the background chosen in the console: a picture on GitHub (assets/background), a plain color, or the coordinator's own picture (from Drive).
+    // Nothing chosen = the original picture.
     (function () {
       let bs = document.getElementById("coa-bg-css");
-      const f = t && typeof t.background === "string" && /^[\w][\w .()-]{0,80}\.(png|jpe?g|webp)$/i.test(t.background) ? t.background : "";
-      if (!f) { if (bs) bs.remove(); return; }
+      let css = "";
+      if (t && t.bgMode === "color" && /^#[0-9a-fA-F]{6}$/.test(String(t.bgColor || ""))) css = "body{background-image:none !important;background-color:" + t.bgColor + " !important}";
+      else if (t && t.bgMode === "upload" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(String(t.bgUpload || ""))) css = "body{background-image:url('" + t.bgUpload + "') !important}";
+      else if (t && typeof t.background === "string" && /^[\w][\w .()-]{0,80}\.(png|jpe?g|webp)$/i.test(t.background)) css = "body{background-image:url('" + new URL("assets/background/" + encodeURIComponent(t.background), document.baseURI).href + "') !important}";
+      if (!css) { if (bs) bs.remove(); return; }
       if (!bs) { bs = document.createElement("style"); bs.id = "coa-bg-css"; document.head.appendChild(bs); }
-      bs.textContent = "body{background-image:url('" + new URL("assets/background/" + encodeURIComponent(f), document.baseURI).href + "') !important}";
+      if (bs.textContent !== css) bs.textContent = css;
     })();
     // night mode: a dark look for dim venues. The console sets off / on / automatic; the moon button on a device overrides it for that device.
     (function () {
@@ -817,7 +821,7 @@ function applyScannerTheme(t) {
       ".manual-modal{border-top-color:" + A + " !important}.manual-result:hover,.manual-result:focus{border-color:" + A + " !important}" +
       ".btn-primary{--bs-btn-bg:" + A + ";--bs-btn-border-color:" + A + ";--bs-btn-hover-bg:" + A + ";--bs-btn-hover-border-color:" + A + ";--bs-btn-active-bg:" + A + ";--bs-btn-active-border-color:" + A + ";--bs-btn-disabled-bg:" + A + ";--bs-btn-disabled-border-color:" + A + "}" +
       "#event-title{background:" + TB + " !important;color:" + TT + " !important;font-family:'" + TF + "',serif !important}" +
-      "body::before{background:rgba(" + rgb(TN) + ",.65) !important}" +
+      "body::before{background:rgba(" + rgb(TN) + "," + (typeof t.tintAlpha === "number" && t.tintAlpha >= 0 && t.tintAlpha <= 0.95 ? t.tintAlpha : 0.65) + ") !important}" +
       "body,h2,h3,h4,.scanner-instruction,.digital-clock,.digital-date,.manual-modal h5,.manual-result-name,.manual-confirm-name{font-family:'" + XF + "',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}";
     let st = old;
     if (!st) { st = document.createElement("style"); st.id = "coa-theme"; document.head.appendChild(st); }
