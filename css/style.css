@@ -314,6 +314,15 @@ body::before {                                   /* the veil over the background
 .wave-gold { fill: var(--coa-gold); }
 .wave-navy { fill: var(--coa-hdr); }
 
+/* the full-screen button */
+.bar-btn {
+  width: 2.4em; height: 2.4em; border-radius: 6px; border: 1px solid var(--coa-border);
+  background: var(--coa-panel); color: var(--coa-dark); font-size: 1rem; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.bar-btn[hidden] { display: none; }
+.bar-btn.on { background: var(--coa-dark); color: #fff; }
+body.coa-night .bar-btn { color: #e5e7eb; }
 /* the moon / sun button (night mode) */
 #coa-night-btn {
   width: 2.4em; height: 2.4em; border-radius: 6px; border: 1px solid var(--coa-border);
