@@ -59,6 +59,7 @@
     <span id="digital-date">Loading the date...</span>
   </div>
   <div class="bar-right">
+    <button id="coa-station" type="button" class="station-btn" title="The name of this scanner station, saved with each scan">Set station</button>
     <button id="coa-fs-btn" type="button" class="bar-btn" title="Full screen" aria-label="Full screen">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
@@ -66,6 +67,12 @@
     <span id="queue-status-badge" class="net-pill online"><i></i><span>Online</span></span>
   </div>
 </section>
+
+<!-- Today's announcement (set on Customize Scanner) -->
+<div id="coa-announce" class="coa-announce" role="note" hidden>
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l5 4V5L6 9H4a1 1 0 0 0-1 1z" fill="currentColor"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  <span id="coa-announce-text"></span>
+</div>
 
 <!-- ==================== MAIN: result on the left, camera on the right ==================== -->
 <main class="coa-main">
@@ -135,6 +142,10 @@
         <i class="cn tl"></i><i class="cn tr"></i><i class="cn bl"></i><i class="cn br"></i>
       </div>
       <div id="cam-msg" class="cam-msg" hidden></div>
+      <button id="cam-torch" type="button" class="cam-torch" title="Flashlight" aria-label="Flashlight" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z" fill="currentColor"/><circle cx="12" cy="14" r="1.4" fill="#0b1220"/></svg>
+        <span>Light</span>
+      </button>
     </div>
     <!-- Handheld scanner mode: the camera is off; the scanner gun types the code like a keyboard -->
     <div class="hh-view" id="hh-view" hidden>
