@@ -2,6 +2,10 @@
 const urlParams = new URLSearchParams(window.location.search);
 const SCRIPT_URL = urlParams.get('scriptUrl') || "https://script.google.com/macros/s/AKfycbxCO3nqijuCoC3Cw-Oi9VMMWDSXnPZkCqYlRv_mhJ3AJr5_YKYPZBJ5IpUNeQO2souPfw/exec";
 
+// Live preview inside the Coordinator Console (Customize Scanner): ?preview=1 shows sample data, uses no camera,
+// sends nothing to the sheet and takes the look from the console (window messages) instead of the saved one
+const COA_PREVIEW = urlParams.get("preview") === "1";
+
 // 2. Secret Security Token (Must match SECRET_API_KEY in Code.gs)
 const API_KEY = "COA_SEMINAR_2026_SECURE_TOKEN_9981";
 
@@ -119,6 +123,7 @@ function saveToOfflineQueue(scanData) {
 // Each scan is removed from the queue only after the server has answered it,
 // so a dropped connection never loses or duplicates scans.
 async function syncOfflineQueue() {
+  if (COA_PREVIEW) return;
   updateNetworkUI();
 
   if (isSyncing || !navigator.onLine || offlineQueue.length === 0) return;
@@ -954,6 +959,7 @@ function initManualCheckin() {
 // ====================================================
 
 document.addEventListener("DOMContentLoaded", () => {
+  if (COA_PREVIEW) { coaPreviewStart_(); return; }
   updateNetworkUI();
 
   // If scans were left in the queue (e.g. page was closed while offline), send them now
@@ -1077,7 +1083,7 @@ function coaStyle_(id, css) {                                       // one <styl
 }
 function coaIsNight_(t) {
   const today = new Date().toDateString();
-  let dev = ""; try { const v = String(localStorage.getItem("coaNight") || "").split("|"); dev = v[1] === today ? v[0] : ""; } catch (e) { dev = ""; }   // the moon button counts for today only
+  let dev = ""; try { const v = String(localStorage.getItem("coaNight") || "").split("|"); dev = v[1] === today && !COA_PREVIEW ? v[0] : ""; } catch (e) { dev = ""; }   // the moon button counts for today only
   const mode = t && (t.night === "on" || t.night === "auto") ? t.night : "off", h = new Date().getHours();
   return dev === "on" ? true : dev === "off" ? false : (mode === "on" || (mode === "auto" && (h >= 18 || h < 6)));
 }
@@ -1086,6 +1092,7 @@ function coaNightButton_(night) {
   if (!b) {
     b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button";
     b.onclick = function () {
+      if (COA_PREVIEW) return;                                                   // the preview does not change this device's night setting
       const on = !document.body.classList.contains("coa-night");
       try { localStorage.setItem("coaNight", (on ? "on" : "off") + "|" + new Date().toDateString()); } catch (e) { /* not saved */ }
       document.body.classList.toggle("coa-night", on); coaNightButton_(on);
@@ -1112,7 +1119,8 @@ function applyScannerTheme(t) {
     // ---- the logos: our office on the left of the title, the agency on the right
     [["logo-office", "slot-office", "logoOffice"], ["logo-agency", "slot-agency", "logoAgency"]].forEach(function (p) {
       const el = document.getElementById(p[0]), slot = document.getElementById(p[1]); if (!el) return;
-      const fromSheet = p[0] === "logo-office" ? COA_ASSETS.office : COA_ASSETS.agency;
+      const pv = COA_PREVIEW && COA_PV_LOGOS[p[0] === "logo-office" ? "office" : "agency"];
+      const fromSheet = pv || (p[0] === "logo-office" ? COA_ASSETS.office : COA_ASSETS.agency);
       const u = !ok || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
         : (typeof t[p[2]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[2]]) ? t[p[2]] : "");   // an older sheet: the Drive link
       el.onerror = function () { el.hidden = true; el.removeAttribute("src"); if (slot) slot.hidden = true; };
@@ -1158,4 +1166,54 @@ function applyScannerTheme(t) {
     coaStyle_("coa-theme", ":root{--coa-accent:" + A + ";--coa-accent-rgb:" + rgb(A) + ";--coa-dark:" + D + ";--coa-hdr:" + TB + ";--coa-hdr-text:" + TT +
       ";--coa-tint-rgb:" + rgb(TN) + ";--coa-tint-a:" + alpha + ";--coa-title-font:'" + TF + "';--coa-text-font:'" + XF + "'" + (TS ? ";--coa-title-size:" + TS : "") + "}");
   } catch (err) { /* the default look stays */ }
+}
+
+// ====================================================
+// LIVE PREVIEW (Coordinator Console → Customize Scanner)
+// ====================================================
+const COA_PV_LOGOS = { office: "", agency: "" };
+const COA_PV_ORIGIN = /^https:\/\/([\w-]+\.)*(googleusercontent\.com|script\.google\.com)$/;
+function coaPreviewState_(state) {
+  const sample = { id: "14", name: "Juan Dela Cruz", office: "COA Regional Office No. II" };
+  clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
+  if (state === "idle") { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaSetPerson_(null); return; }
+  const greet = coaPreviewGreeting_ || "Welcome, <strong>Juan Dela Cruz</strong>!";
+  if (state === "late") coaSetStatus_("warn", "Recorded \u2014 Late", greet + "<br><small>Arrived 8:42 AM \u2022 log-in time 8:00 AM</small>");
+  else if (state === "error") coaSetStatus_("error", "Invalid QR Code", "This QR code is not valid for this training.<br><small>Please go to the registration desk.</small>");
+  else coaSetStatus_("success", "Attendance Recorded", greet);
+  if (state !== "error") coaSetPerson_(sample, new Date()); else coaSetPerson_(null);
+}
+let coaPreviewGreeting_ = "";
+function coaPreviewStart_() {
+  updateClockAndDate(); setInterval(updateClockAndDate, 1000);
+  ["coa-station", "manual-open-btn", "coa-fs-btn"].forEach(id => { const el = coaEl(id); if (el) el.disabled = true; });
+  if (queueBadge) { queueBadge.className = "net-pill online"; queueBadge.innerHTML = "<i></i><span>Online</span>"; }
+  ["counter-total", "counter-present", "counter-absent"].forEach((id, i) => { const el = coaEl(id); if (el) el.textContent = [26, 24, 2][i]; });
+  const reader = coaEl("reader");
+  if (reader) reader.innerHTML = '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-weight:600;letter-spacing:.3px;background:linear-gradient(135deg,#1e293b,#0f172a)">Camera (preview)</div>';
+  coaCamStatus_("ready", "Camera Ready");
+  coaRecent = [
+    { name: "Juan Dela Cruz", status: "ok", note: "", t: Date.now() },
+    { name: "Maria Santos", status: "late", note: "Late", t: Date.now() - 60000 },
+    { name: "Pedro Reyes", status: "ok", note: "", t: Date.now() - 120000 }
+  ];
+  coaRecentRender_();
+  coaPreviewState_("success");
+  window.addEventListener("message", e => {
+    if (!COA_PV_ORIGIN.test(String(e.origin || ""))) return;                     // only the Coordinator Console
+    const d = e.data; if (!d || typeof d !== "object" || !d.coaPreview) return;
+    const t = d.theme && typeof d.theme === "object" ? d.theme : null;
+    COA_PV_LOGOS.office = coaPic_(d.logos && d.logos.office); COA_PV_LOGOS.agency = coaPic_(d.logos && d.logos.agency);
+    applyScannerTheme(t);
+    const tt = String(d.title || "").slice(0, 300) || "Seminar Attendance Scanner", te = coaEl("event-title");
+    if (te && te.textContent !== tt) te.textContent = tt;
+    if (typeof d.schedule === "string") COA_IDLE.msg = "Show the QR code to the camera." + (d.schedule ? "<br><small>" + d.schedule.replace(/[<>&]/g, "") + "</small>" : "");
+    coaPreviewGreeting_ = typeof d.greeting === "string" ? coaSafeHtml_(d.greeting) : "";
+    coaPreviewState_(d.state || "success");
+    const mode = d.mode === "handheld" ? "handheld" : "camera";
+    document.body.classList.toggle("coa-handheld", mode === "handheld");
+    const view = document.querySelector(".scan-view"), hh = coaEl("hh-view");
+    if (view) view.hidden = mode === "handheld"; if (hh) hh.hidden = mode !== "handheld";
+  });
+  try { window.parent.postMessage({ coaPreviewReady: true }, "*"); } catch (e) { /* the console sends when the frame loads */ }
 }
