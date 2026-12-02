@@ -88,7 +88,7 @@ function sendScanToBackend(scanData) {
     })
     .then(data => {
       if (data.status === "success") {
-        playSuccess(data.message, { person: data.person || { id: scanData.id } });
+        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late });
         refreshAttendanceCount();
       } else {
         playError(data.message || "ID Not Found or Cooldown Active", { person: data.person });
@@ -227,14 +227,20 @@ function coaSetPerson_(p, when) {
     return;
   }
   nm.classList.remove("waiting");
-  nm.textContent = p.name || ("Participant No. " + (p.id || "?"));
-  of.textContent = p.office || (p.id ? "Participant No. " + p.id : "");
+  const shownId = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");        // "14-K7Q2" (QR with check code) is shown as 14
+  nm.textContent = p.name || ("Participant No. " + (shownId || "?"));
+  of.textContent = p.office || (shownId ? "Participant No. " + shownId : "");
   tm.textContent = when ? coaWhen_(when) : coaWhen_();
 }
 // o: { kind: success | error | warn | info, title, msg (simple HTML from the sheet), person: { id, name, office }, keep }
 function showScanResult(o) {
-  const kind = o.kind === "info" ? "success" : (o.kind || "success");
-  const msg = String(o.msg || "");
+  let kind = o.kind === "info" ? "success" : (o.kind || "success");
+  let msg = String(o.msg || "");
+  if (o.late && typeof o.late === "object" && kind === "success") {            // the first scan of the day came after the log-in time and its grace period
+    kind = "warn";
+    o = Object.assign({}, o, { title: "Recorded \u2014 Late" });
+    msg += "<br><small>Arrived " + coaStrip_(o.late.at) + " \u2022 log-in time " + coaStrip_(o.late.start) + "</small>";
+  }
   let person = o.person || null;
   if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
     const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
@@ -282,6 +288,33 @@ async function refreshAttendanceCount() {
     const titleEl = coaEl("event-title");
     if (titleEl && /^Loading/.test(titleEl.textContent)) titleEl.textContent = "Seminar Attendance Scanner";
   }
+}
+
+// ---- full screen (a button in the clock bar) and keeping the screen on while the scanner is open
+let coaWake = null;
+async function coaKeepAwake_() {
+  try {
+    if (!("wakeLock" in navigator) || document.visibilityState !== "visible" || coaWake) return;
+    coaWake = await navigator.wakeLock.request("screen");
+    coaWake.addEventListener("release", () => { coaWake = null; });
+  } catch (e) { coaWake = null; }                                          // not supported, or low battery: the screen follows the device's own setting
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") coaKeepAwake_(); });
+function coaFullscreenButton_() {
+  const b = document.getElementById("coa-fs-btn"); if (!b) return;
+  const el = document.documentElement, can = !!(el.requestFullscreen || el.webkitRequestFullscreen);
+  if (!can) { b.hidden = true; return; }                                    // iPhone: use "Add to Home Screen" instead
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const paint = () => { const on = isFs(); b.title = on ? "Leave full screen" : "Full screen"; b.setAttribute("aria-label", b.title); b.classList.toggle("on", on); };
+  b.onclick = () => {
+    try {
+      if (isFs()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    } catch (e) { /* the browser refused */ }
+    coaKeepAwake_();
+  };
+  document.addEventListener("fullscreenchange", paint); document.addEventListener("webkitfullscreenchange", paint);
+  paint();
 }
 
 // ---- the clock and the date (the computer's own time)
@@ -758,6 +791,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // The clock, then the numbers, the title and the look (now, then every 30 seconds)
   updateClockAndDate();
   setInterval(updateClockAndDate, 1000);
+  coaFullscreenButton_();
+  coaKeepAwake_();
   refreshAttendanceCount();
   setInterval(refreshAttendanceCount, 30000);
 
