@@ -365,6 +365,30 @@ body.coa-night .hh-ready.paused { background: #3a2a0c; border-color: #92400e; }
 body.coa-night .hh-ready.paused .hh-title, body.coa-night .hh-ready.paused .hh-msg { color: #fde68a; }
 body.coa-night .hh-recent-h, body.coa-night .recent-lbl { color: #e5e7eb; }
 
+/* ---------- station name, announcement bar, flashlight ---------- */
+.station-btn {
+  border: 1px dashed var(--coa-border); background: transparent; color: var(--coa-muted);
+  border-radius: 6px; padding: .35em .8em; font-size: .9rem; font-weight: 600; cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+}
+.station-btn.set { border-style: solid; color: var(--coa-dark); background: var(--coa-panel); }
+.coa-announce {
+  display: flex; align-items: center; gap: .7em;
+  margin: clamp(10px, 1.6vh, 16px) clamp(16px, 2.6vw, 44px) 0; padding: .65em 1.1em;
+  background: #fdf6e7; border: 1px solid #ecd9a8; border-left: 6px solid var(--coa-gold); border-radius: var(--coa-radius);
+  color: #5b3b07; font-weight: 600; font-size: clamp(.95rem, .8rem + .45vw, 1.3rem); position: relative; z-index: 2;
+}
+.coa-announce[hidden] { display: none; }
+.coa-announce .ico { color: #b45309; width: 1.4em; height: 1.4em; }
+body.coa-night .coa-announce { background: #2a2108; border-color: #6b5313; color: #fde68a; }
+.cam-torch {
+  position: absolute; right: 14px; bottom: 14px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 6px; padding: .45em .9em;
+  border: 1px solid rgba(255,255,255,.6); border-radius: 6px; background: rgba(11,18,32,.65); color: #fff; font-weight: 600; cursor: pointer;
+}
+.cam-torch svg { width: 1.2em; height: 1.2em; }
+.cam-torch[hidden] { display: none; }
+.cam-torch.on { background: #fde68a; color: #3b2a04; border-color: #fde68a; }
+
 /* the full-screen button */
 .bar-btn {
   width: 2.4em; height: 2.4em; border-radius: 6px; border: 1px solid var(--coa-border);
@@ -506,6 +530,7 @@ body.coa-night .manual-result-meta, body.coa-night .manual-hint, body.coa-night 
   .manual-btn { width: 100%; justify-content: center; }
   .coa-foot { flex-direction: column; align-items: stretch; }
   #digital-clock { white-space: nowrap; }
+  .station-btn { max-width: 130px; font-size: .8rem; }
   .bar-btn, #coa-night-btn { width: 2.1em; height: 2.1em; }
   .scan-panel .panel-h { flex-wrap: wrap; row-gap: 6px; }
   .scan-panel .panel-h > span:not(.cam-status) { white-space: nowrap; }
