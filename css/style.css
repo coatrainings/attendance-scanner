@@ -375,7 +375,7 @@ body.coa-night .hh-recent-h, body.coa-night .recent-lbl { color: #e5e7eb; }
   display: flex; align-items: center; gap: .7em;
   margin: clamp(10px, 1.6vh, 16px) clamp(16px, 2.6vw, 44px) 0; padding: .65em 1.1em;
   background: #fdf6e7; border: 1px solid #ecd9a8; border-left: 6px solid var(--coa-gold); border-radius: var(--coa-radius);
-  color: #5b3b07; font-weight: 600; font-size: clamp(.95rem, .8rem + .45vw, 1.3rem); position: relative; z-index: 2;
+  color: #5b3b07; font-weight: 800; font-size: clamp(.95rem, .8rem + .45vw, 1.3rem); position: relative; z-index: 2;
 }
 .coa-announce[hidden] { display: none; }
 .coa-announce .ico { color: #b45309; width: 1.4em; height: 1.4em; }
