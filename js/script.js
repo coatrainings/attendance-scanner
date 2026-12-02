@@ -56,7 +56,8 @@ function coaSubmit_(decodedText, source) {
   const scanData = {
     id: scannedId,
     timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
-    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : "") // Metadata for audit log
+    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : ""), // Metadata for audit log
+    station: coaStation                                                   // the name of this scanner station (kept with a scan saved offline)
   };
 
   if (navigator.onLine) {
@@ -76,7 +77,8 @@ function buildPayload(item) {
     id: item.id,
     apiKey: API_KEY,
     userAgent: item.userAgent,
-    timestamp: item.timestamp // Server uses this as the real scan time
+    timestamp: item.timestamp, // Server uses this as the real scan time
+    station: item.station || ""
   });
 }
 
@@ -254,6 +256,7 @@ function showScanResult(o) {
   coaSetStatus_(kind, o.title || coaTitleFor_(kind, msg), coaSafeHtml_(kind === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, "")) || "&nbsp;");
   if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
   else if (person && person.name) coaSetPerson_(person, null);
+  if (kind === "success" || o.late) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
   if (o.recent) {                                                                // the recent scans list
     const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
     const status = o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
@@ -390,11 +393,74 @@ async function coaSetMode_(m) {
   if (hint) hint.textContent = coaMode === "handheld" ? "Point the handheld scanner at the participant\u2019s QR code." : "Position the participant\u2019s QR code within the frame.";
   if (coaMode === "handheld") {
     if (sel) sel.hidden = true;
+    const tb = coaEl("cam-torch"); if (tb) tb.hidden = true;
     try { if (coaReader && coaReader.isScanning) await coaReader.stop(); } catch (e) { /* already stopped */ }
     coaFocusState_();
   } else {
     startCamera();
   }
+}
+
+// ---- STATION NAME of this device (e.g. "Entrance A"): saved with each scan in the Station column of Attendance Logs
+const COA_STATION_KEY = "coaStation";
+let coaStation = "";
+try { coaStation = String(localStorage.getItem(COA_STATION_KEY) || "").slice(0, 40); } catch (e) { coaStation = ""; }
+function coaStationPaint_() {
+  const b = coaEl("coa-station"); if (!b) return;
+  b.textContent = coaStation ? "Station: " + coaStation : "Set station";
+  b.classList.toggle("set", !!coaStation);
+}
+function coaStationEdit_() {
+  const v = window.prompt("Name of this scanner station, saved with each scan (for example: Entrance A, Hall 2).\nLeave it blank for none.", coaStation);
+  if (v === null) return;
+  coaStation = String(v).replace(/[\r\n<>]+/g, " ").trim().slice(0, 40);
+  try { if (coaStation) localStorage.setItem(COA_STATION_KEY, coaStation); else localStorage.removeItem(COA_STATION_KEY); } catch (e) { /* this session only */ }
+  coaStationPaint_();
+}
+
+// ---- READ THE GREETING ALOUD (Customize Scanner: on / off), with the device's own voice
+let COA_SPEAK = false, coaVoice = null;
+function coaPickVoice_() {
+  try {
+    const v = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+    coaVoice = v.filter(x => /^en[-_]PH/i.test(x.lang))[0] || v.filter(x => /^en[-_](US|GB)/i.test(x.lang))[0] || v.filter(x => /^en/i.test(x.lang))[0] || null;
+  } catch (e) { coaVoice = null; }
+}
+if (window.speechSynthesis) { coaPickVoice_(); try { speechSynthesis.onvoiceschanged = coaPickVoice_; } catch (e) { /* no event */ } }
+function coaSpeak_(html) {
+  if (!COA_SPEAK || !COA_SOUND || !window.speechSynthesis) return;
+  const text = coaStrip_(String(html || "").split(/<br\s*\/?>/i)[0]);           // the greeting line only
+  if (!text) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (coaVoice) { u.voice = coaVoice; u.lang = coaVoice.lang; } else u.lang = "en-US";
+    u.rate = 1; u.volume = 1;
+    speechSynthesis.speak(u);
+  } catch (e) { /* no voice on this device */ }
+}
+
+// ---- TODAY'S ANNOUNCEMENT (Customize Scanner), in a bar under the clock
+function coaAnnounce_(text) {
+  const bar = coaEl("coa-announce"), span = coaEl("coa-announce-text"); if (!bar || !span) return;
+  const t = typeof text === "string" ? text.replace(/[\r\n]+/g, " ").trim().slice(0, 160) : "";
+  if (span.textContent !== t) span.textContent = t;
+  bar.hidden = !t;
+}
+
+// ---- FLASHLIGHT (phones and tablets whose camera has a light)
+let coaTorchOn = false;
+function coaTorchSetup_() {
+  const b = coaEl("cam-torch"); if (!b) return;
+  coaTorchOn = false; b.classList.remove("on");
+  let caps = null; try { caps = coaReader && coaReader.getRunningTrackCapabilities ? coaReader.getRunningTrackCapabilities() : null; } catch (e) { caps = null; }
+  b.hidden = !(caps && caps.torch);
+  b.onclick = async () => {
+    try {
+      await coaReader.applyVideoConstraints({ advanced: [{ torch: !coaTorchOn }] });
+      coaTorchOn = !coaTorchOn; b.classList.toggle("on", coaTorchOn); b.title = coaTorchOn ? "Turn the light off" : "Flashlight";
+    } catch (e) { b.hidden = true; }                                              // the camera refused: no light
+  };
 }
 
 // ---- full screen (a button in the clock bar) and keeping the screen on while the scanner is open
@@ -458,7 +524,7 @@ async function postToBackend(payload) {
     method: "POST",
     mode: "cors",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ apiKey: API_KEY, userAgent: navigator.userAgent, ...payload })
+    body: JSON.stringify({ apiKey: API_KEY, userAgent: navigator.userAgent, station: coaStation, ...payload })
   });
   if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
   return response.json();
@@ -901,6 +967,8 @@ document.addEventListener("DOMContentLoaded", () => {
   coaFullscreenButton_();
   coaKeepAwake_();
   coaRecentLoad_();
+  coaStationPaint_();
+  if (coaEl("coa-station")) coaEl("coa-station").onclick = coaStationEdit_;
   document.querySelectorAll(".mode-sw button").forEach(b => { b.onclick = () => { b.blur(); coaSetMode_(b.getAttribute("data-m")); }; });
   setInterval(coaFocusState_, 1500);
   refreshAttendanceCount();
@@ -948,6 +1016,7 @@ async function startCamera(cameraId) {
     if (coaMode === "handheld") { try { await coaReader.stop(); } catch (e) { /* stopped */ } return; }   // switched to Handheld while starting
     coaCamStatus_("ready", "Camera Ready");
     coaFillCameraList_();
+    coaTorchSetup_();
   } catch (err) {
     const t = String(err && (err.name || err.message) || err);
     const blocked = /NotAllowed|Permission|denied/i.test(t), none = /NotFound|Requested device not found|OverconstrainedError/i.test(t);
@@ -1054,6 +1123,8 @@ function applyScannerTheme(t) {
     document.body.classList.toggle("coa-layout-big", layout === "big");
     document.body.classList.toggle("coa-layout-compact", layout === "compact");
     COA_SOUND = !ok || t.sound !== "off";
+    COA_SPEAK = ok && t.speak === "on";
+    coaAnnounce_(ok ? t.announce : "");
     if (!ok) { coaStyle_("coa-theme", ""); const l = document.getElementById("coa-theme-font"); if (l) l.remove(); return; }
     // ---- colors and fonts
     const hex = (v, d) => (/^#[0-9a-fA-F]{6}$/.test(String(v || "")) ? String(v) : d);
