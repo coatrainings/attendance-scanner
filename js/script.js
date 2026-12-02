@@ -35,8 +35,18 @@ function onScanSuccess(decodedText, decodedResult) {
   if (window.isProcessingScan || manualOpen) return;
   window.isProcessingScan = true;
 
+  coaSubmit_(decodedText, "camera");
+
+  // Release camera cooldown lock after 3 seconds
+  setTimeout(() => {
+    window.isProcessingScan = false;
+  }, 3000);
+}
+
+// One scan, from the camera or from a handheld scanner: sent now, or kept on this device when offline
+function coaSubmit_(decodedText, source) {
   // Clean raw scanned text (supports raw IDs and URLs containing ?id=)
-  let scannedId = decodedText.trim();
+  let scannedId = String(decodedText || "").trim();
   if (scannedId.includes("id=")) {
     scannedId = scannedId.split("id=")[1];
     if (scannedId.includes("&")) scannedId = scannedId.split("&")[0];
@@ -46,7 +56,7 @@ function onScanSuccess(decodedText, decodedResult) {
   const scanData = {
     id: scannedId,
     timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
-    userAgent: navigator.userAgent // Metadata for audit log
+    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : "") // Metadata for audit log
   };
 
   if (navigator.onLine) {
@@ -54,11 +64,6 @@ function onScanSuccess(decodedText, decodedResult) {
   } else {
     saveToOfflineQueue(scanData);
   }
-
-  // Release camera cooldown lock after 3 seconds
-  setTimeout(() => {
-    window.isProcessingScan = false;
-  }, 3000);
 }
 
 function onScanError(errorMessage) {
@@ -88,10 +93,10 @@ function sendScanToBackend(scanData) {
     })
     .then(data => {
       if (data.status === "success") {
-        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late });
+        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late, recent: true });
         refreshAttendanceCount();
       } else {
-        playError(data.message || "ID Not Found or Cooldown Active", { person: data.person });
+        playError(data.message || "ID Not Found or Cooldown Active", { person: data.person || { id: scanData.id }, recent: true });
       }
     })
     .catch(err => {
@@ -104,7 +109,7 @@ function saveToOfflineQueue(scanData) {
   offlineQueue.push(scanData);
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
   
-  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: { id: scanData.id } });
+  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: { id: scanData.id }, recent: "offline" });
   updateNetworkUI();
 }
 
@@ -208,6 +213,7 @@ function coaTitleFor_(kind, msg) {
   if (kind === "success") return "Attendance Recorded";
   if (/already logged/i.test(t)) return "Already Logged";
   if (/not found|not in the masterlist/i.test(t)) return "Not in the Masterlist";
+  if (/not valid/i.test(t)) return "Invalid QR Code";
   if (/internet|connection/i.test(t)) return "Connection Problem";
   return kind === "warn" ? "Please Note" : "Scan Not Recorded";
 }
@@ -248,6 +254,13 @@ function showScanResult(o) {
   coaSetStatus_(kind, o.title || coaTitleFor_(kind, msg), coaSafeHtml_(kind === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, "")) || "&nbsp;");
   if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
   else if (person && person.name) coaSetPerson_(person, null);
+  if (o.recent) {                                                                // the recent scans list
+    const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
+    const status = o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
+    const note = status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
+    const invalid = status === "error" && /not valid/i.test(coaStrip_(msg));
+    coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
+  }
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), o.keep ? 8000 : 5000);
   coaPersonTimer = setTimeout(() => coaSetPerson_(null), 15000);            // the name stays a little longer, then the card is cleared
@@ -287,6 +300,100 @@ async function refreshAttendanceCount() {
     console.warn("Could not refresh the attendance numbers:", err);
     const titleEl = coaEl("event-title");
     if (titleEl && /^Loading/.test(titleEl.textContent)) titleEl.textContent = "Seminar Attendance Scanner";
+  }
+}
+
+// ---- RECENT SCANS on this device (kept for today, also after a reload)
+const COA_RECENT_KEY = "coaRecentScans";
+let coaRecent = [];
+function coaRecentLoad_() {
+  try { const v = JSON.parse(localStorage.getItem(COA_RECENT_KEY) || "{}"); coaRecent = v && v.day === new Date().toDateString() && Array.isArray(v.list) ? v.list : []; } catch (e) { coaRecent = []; }
+  coaRecentRender_();
+}
+function coaRecentAdd_(e) {
+  coaRecent.unshift({ name: String(e.name || "").slice(0, 120), status: e.status, note: String(e.note || "").slice(0, 40), t: Date.now() });
+  coaRecent = coaRecent.slice(0, 20);
+  try { localStorage.setItem(COA_RECENT_KEY, JSON.stringify({ day: new Date().toDateString(), list: coaRecent })); } catch (err) { /* kept until the page closes */ }
+  coaRecentRender_();
+}
+function coaRecentItem_(e, withNote) {                                         // built with textContent: names are never read as HTML
+  const li = document.createElement("li"), dot = document.createElement("i"), nm = document.createElement("span"), tm = document.createElement("span");
+  dot.className = "r-dot " + e.status; nm.className = "r-name"; nm.textContent = e.name; tm.className = "r-time";
+  tm.textContent = new Date(e.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  li.title = e.name + (e.note ? " \u2014 " + e.note : "");
+  li.append(dot, nm);
+  if (withNote && e.note) { const n = document.createElement("span"); n.className = "r-note"; n.textContent = e.note; li.append(n); }
+  li.append(tm);
+  return li;
+}
+function coaRecentRender_() {
+  const chips = coaEl("recent-chips"), strip = coaEl("recent-strip"), list = coaEl("hh-recent");
+  if (chips) { chips.innerHTML = ""; coaRecent.slice(0, 5).forEach(e => chips.appendChild(coaRecentItem_(e, false))); }
+  if (strip) strip.hidden = !coaRecent.length;
+  if (list) {
+    list.innerHTML = "";
+    if (!coaRecent.length) { const li = document.createElement("li"); li.className = "r-empty"; li.textContent = "No scans yet today."; list.appendChild(li); }
+    coaRecent.slice(0, 10).forEach(e => list.appendChild(coaRecentItem_(e, true)));
+  }
+}
+
+// ---- HANDHELD SCANNER (a USB or Bluetooth scanner gun works like a keyboard: it types the code very fast, then Enter)
+// It works in both modes; Handheld mode turns the camera off and shows a "Ready" panel and a longer recent list instead.
+const COA_MODE_KEY = "coaInputMode";
+let coaMode = "camera", coaKb = "", coaKbAt = 0, coaKbTimer = null, coaHhLast = { text: "", at: 0 };
+function coaHandheldRead_(text) {
+  const t = String(text || "").trim();
+  if (t.length < 3) return;
+  if (t === coaHhLast.text && Date.now() - coaHhLast.at < 2500) return;           // the same code twice in a row by mistake
+  coaHhLast = { text: t, at: Date.now() };
+  const last = coaEl("hh-last"); if (last) last.textContent = "Last read: " + t + " at " + new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const box = coaEl("hh-ready"); if (box) { box.classList.remove("read"); void box.offsetWidth; box.classList.add("read"); }
+  coaSubmit_(t, "handheld");
+}
+document.addEventListener("keydown", function (e) {
+  if (manualOpen || e.ctrlKey || e.altKey || e.metaKey) return;
+  const a = document.activeElement, tag = a && a.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (a && a.isContentEditable)) return;   // typing in a field is not a scan
+  const now = Date.now();
+  if (now - coaKbAt > 120) coaKb = "";                                             // a person typing slowly: not a scanner
+  coaKbAt = now;
+  if (e.key === "Enter" || e.key === "Tab") {
+    if (coaKb.length >= 3) { e.preventDefault(); clearTimeout(coaKbTimer); const t = coaKb; coaKb = ""; coaHandheldRead_(t); }
+    coaKb = ""; return;
+  }
+  if (e.key && e.key.length === 1) {
+    coaKb += e.key;
+    clearTimeout(coaKbTimer);                                                       // a scanner set up without Enter at the end
+    coaKbTimer = setTimeout(() => { if (/^\d+-[A-Za-z0-9]{4}$/.test(coaKb)) coaHandheldRead_(coaKb); coaKb = ""; }, 250);
+  }
+});
+// the page must be the active window for the scanner's "typing" to arrive here
+function coaFocusState_() {
+  if (coaMode !== "handheld") return;
+  const box = coaEl("hh-ready"), ok = document.hasFocus();
+  if (!box) return;
+  box.classList.toggle("paused", !ok);
+  coaEl("hh-title").textContent = ok ? "Ready" : "Paused \u2014 click here to continue scanning";
+  coaEl("hh-msg").textContent = ok ? "Scan the participant\u2019s QR code with the handheld scanner." : "Another window is active, so the scanner\u2019s codes do not reach this page.";
+  coaCamStatus_(ok ? "ready" : "blocked", ok ? "Scanner ready" : "Click the page");
+}
+window.addEventListener("focus", coaFocusState_);
+window.addEventListener("blur", coaFocusState_);
+async function coaSetMode_(m) {
+  coaMode = m === "handheld" ? "handheld" : "camera";
+  try { localStorage.setItem(COA_MODE_KEY, coaMode); } catch (e) { /* this time only */ }
+  document.body.classList.toggle("coa-handheld", coaMode === "handheld");
+  document.querySelectorAll(".mode-sw button").forEach(b => b.classList.toggle("on", b.getAttribute("data-m") === coaMode));
+  const view = document.querySelector(".scan-view"), hh = coaEl("hh-view"), hint = coaEl("scan-hint"), sel = coaEl("cam-select");
+  if (view) view.hidden = coaMode === "handheld";
+  if (hh) hh.hidden = coaMode !== "handheld";
+  if (hint) hint.textContent = coaMode === "handheld" ? "Point the handheld scanner at the participant\u2019s QR code." : "Position the participant\u2019s QR code within the frame.";
+  if (coaMode === "handheld") {
+    if (sel) sel.hidden = true;
+    try { if (coaReader && coaReader.isScanning) await coaReader.stop(); } catch (e) { /* already stopped */ }
+    coaFocusState_();
+  } else {
+    startCamera();
   }
 }
 
@@ -549,7 +656,7 @@ async function confirmManual() {
 
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message, { title: "Checked In", person: result.person || manualSelected });
+      playSuccess(result.message, { title: "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual" });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       // The code stopped being valid (changed or locked out): ask for it again
@@ -605,7 +712,7 @@ async function saveWalkIn() {
     if (result.status === "success") {
       if (result.participant) manualParticipants.push(result.participant);
       closeManualModal();
-      playSuccess(result.message, { title: "Walk-in Checked In", person: result.person || result.participant });
+      playSuccess(result.message, { title: "Walk-in Checked In", person: result.person || result.participant, recent: "Walk-in" });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       lockManual();
@@ -793,10 +900,14 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(updateClockAndDate, 1000);
   coaFullscreenButton_();
   coaKeepAwake_();
+  coaRecentLoad_();
+  document.querySelectorAll(".mode-sw button").forEach(b => { b.onclick = () => { b.blur(); coaSetMode_(b.getAttribute("data-m")); }; });
+  setInterval(coaFocusState_, 1500);
   refreshAttendanceCount();
   setInterval(refreshAttendanceCount, 30000);
 
-  startCamera();
+  let savedMode = "camera"; try { savedMode = localStorage.getItem(COA_MODE_KEY) || "camera"; } catch (e) { savedMode = "camera"; }
+  coaSetMode_(savedMode);
 });
 
 // ====================================================
@@ -821,7 +932,7 @@ function coaCamMessage_(html, retry) {
   const b = box.querySelector("button"); if (b) b.onclick = () => startCamera();
 }
 async function startCamera(cameraId) {
-  if (coaCamBusy) return;
+  if (coaCamBusy || coaMode === "handheld") return;
   if (typeof Html5Qrcode === "undefined") { coaCamStatus_("blocked", "Camera not available"); coaCamMessage_("The QR reader could not be loaded. Check the internet connection, then reload the page.", false); return; }
   coaCamBusy = true;
   coaCamStatus_("starting", "Starting the camera...");
@@ -834,6 +945,7 @@ async function startCamera(cameraId) {
     const cfg = { fps: 10, disableFlip: false };
     try { await coaReader.start(want ? { deviceId: { exact: want } } : { facingMode: COA_FACING }, cfg, onScanSuccess, onScanError); }
     catch (e1) { if (!want) throw e1; await coaReader.start({ facingMode: COA_FACING }, cfg, onScanSuccess, onScanError); }   // the saved camera is gone: the usual one
+    if (coaMode === "handheld") { try { await coaReader.stop(); } catch (e) { /* stopped */ } return; }   // switched to Handheld while starting
     coaCamStatus_("ready", "Camera Ready");
     coaFillCameraList_();
   } catch (err) {
