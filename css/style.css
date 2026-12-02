@@ -389,6 +389,13 @@ body.coa-night .coa-announce { background: #2a2108; border-color: #6b5313; color
 .cam-torch[hidden] { display: none; }
 .cam-torch.on { background: #fde68a; color: #3b2a04; border-color: #fde68a; }
 
+/* ---------- what the public screen shows (Customize Scanner) ---------- */
+.hdr-sub[hidden] { display: none; }
+body.coa-no-counts .stats { display: none; }
+body.coa-no-absent .stat.abs { display: none; }
+body.coa-no-absent .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.coa-no-office #pi-office { display: none; }
+
 /* the full-screen button */
 .bar-btn {
   width: 2.4em; height: 2.4em; border-radius: 6px; border: 1px solid var(--coa-border);
