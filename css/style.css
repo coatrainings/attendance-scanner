@@ -314,6 +314,57 @@ body::before {                                   /* the veil over the background
 .wave-gold { fill: var(--coa-gold); }
 .wave-navy { fill: var(--coa-hdr); }
 
+/* ---------- Camera / Handheld switch (in the scanner panel heading) ---------- */
+.mode-sw { margin-left: 14px; display: inline-flex; border: 1px solid rgba(255,255,255,.45); border-radius: 6px; overflow: hidden; font-size: .72em; }
+.mode-sw button { border: 0; background: transparent; color: #fff; padding: .3em .8em; font-weight: 600; cursor: pointer; }
+.mode-sw button.on { background: #fff; color: var(--coa-dark); }
+
+/* ---------- Handheld scanner mode ---------- */
+.hh-view { flex: 1 1 auto; display: flex; flex-direction: column; min-height: clamp(220px, 36vh, 620px); background: var(--coa-panel); }
+.hh-view[hidden] { display: none; }
+.hh-ready {
+  display: flex; align-items: center; gap: clamp(16px, 2vw, 30px);
+  margin: clamp(12px, 2vh, 20px); padding: clamp(16px, 3vh, 30px) clamp(18px, 2.4vw, 36px);
+  border: 1px solid #c4e0cb; border-left: 6px solid #1e7b34; border-radius: var(--coa-radius); background: #eef7f0; color: #1e7b34;
+  cursor: default;
+}
+.hh-ico { width: clamp(64px, 9vh, 104px); height: auto; flex: none; }
+.hh-title { font-weight: 700; font-size: clamp(1.3rem, .9rem + 1.3vw, 2.1rem); color: #166534; }
+.hh-msg { font-size: clamp(.95rem, .8rem + .4vw, 1.25rem); color: #14532d; margin-top: .2em; }
+.hh-last { margin-top: .5em; font-size: .95rem; color: #3f6b4c; font-variant-numeric: tabular-nums; }
+.hh-ready.paused { border-color: #ecd9a8; border-left-color: #b45309; background: #fdf6e7; color: #b45309; cursor: pointer; }
+.hh-ready.paused .hh-title { color: #92400e; } .hh-ready.paused .hh-msg, .hh-ready.paused .hh-last { color: #78350f; }
+.hh-ready.read { animation: coaFade .3s ease-out; }
+.hh-recent { flex: 1 1 auto; margin: 0 clamp(12px, 2vh, 20px) clamp(8px, 1.4vh, 14px); min-height: 0; overflow: hidden; }
+.hh-recent-h { font-weight: 700; color: var(--coa-dark); font-size: 1rem; padding-bottom: 6px; border-bottom: 2px solid var(--coa-line); }
+
+/* ---------- Recent scans: a list (handheld mode) and a strip next to Manual Check (camera mode) ---------- */
+.recent-list { list-style: none; margin: 0; padding: 0; }
+.recent-list li { display: flex; align-items: center; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--coa-line); font-size: clamp(.9rem, .8rem + .25vw, 1.05rem); }
+.recent-list .r-name { flex: 1; min-width: 0; font-weight: 600; color: var(--coa-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recent-list .r-note { color: var(--coa-muted); font-size: .85em; white-space: nowrap; }
+.recent-list .r-time { color: var(--coa-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.r-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #1e7b34; }
+.r-dot.late { background: #b45309; } .r-dot.offline { background: #64748b; } .r-dot.error { background: #b42318; }
+.coa-foot { display: flex; align-items: center; gap: 16px; }
+.recent-strip { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.recent-strip[hidden] { display: none; }
+.recent-lbl { font-weight: 700; color: var(--coa-dark); font-size: .95rem; flex: none; }
+.recent-chips { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; min-width: 0; overflow: hidden; }
+.recent-chips li {
+  display: inline-flex; align-items: center; gap: 7px; flex: none; max-width: 260px;
+  padding: .35em .75em; border: 1px solid var(--coa-border); border-radius: 6px; background: var(--coa-panel);
+  font-size: .9rem; color: var(--coa-text); box-shadow: var(--coa-shadow);
+}
+.recent-chips .r-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.recent-chips .r-time { color: var(--coa-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+body.coa-handheld .recent-strip { display: none; }
+body.coa-night .hh-ready { background: #10301f; border-color: #166534; }
+body.coa-night .hh-ready .hh-title, body.coa-night .hh-ready .hh-msg, body.coa-night .hh-ready .hh-last { color: #bbf7d0; }
+body.coa-night .hh-ready.paused { background: #3a2a0c; border-color: #92400e; }
+body.coa-night .hh-ready.paused .hh-title, body.coa-night .hh-ready.paused .hh-msg { color: #fde68a; }
+body.coa-night .hh-recent-h, body.coa-night .recent-lbl { color: #e5e7eb; }
+
 /* the full-screen button */
 .bar-btn {
   width: 2.4em; height: 2.4em; border-radius: 6px; border: 1px solid var(--coa-border);
@@ -453,6 +504,16 @@ body.coa-night .manual-result-meta, body.coa-night .manual-hint, body.coa-night 
   .pi-name { font-size: 1.45rem; }
   .bar-clock { font-size: 1.35rem; }
   .manual-btn { width: 100%; justify-content: center; }
+  .coa-foot { flex-direction: column; align-items: stretch; }
+  #digital-clock { white-space: nowrap; }
+  .bar-btn, #coa-night-btn { width: 2.1em; height: 2.1em; }
+  .scan-panel .panel-h { flex-wrap: wrap; row-gap: 6px; }
+  .scan-panel .panel-h > span:not(.cam-status) { white-space: nowrap; }
+  .cam-status > span { display: none; }                 /* only the colored dot on a phone */
+  .cam-status { margin-left: auto; }
+  .recent-chips { flex-direction: column; }
+  .recent-chips li { max-width: none; }
+  .mode-sw { margin-left: 8px; }
   .scan-foot { font-size: .9rem; flex-wrap: nowrap; text-align: left; }
   .manual-modal { padding: 1.2rem; max-height: 92vh; }
   .manual-modal .form-control-lg { font-size: 1.05rem; }
