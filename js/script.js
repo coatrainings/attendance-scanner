@@ -198,7 +198,7 @@ function playError(msg, o) {
 
 // ---- the result of a scan on the left of the screen: the colored card (what happened) and the participant's details
 const COA_IDLE = { title: "Ready to Scan", msg: "Show the QR code to the camera." };
-let coaStatusTimer = null, coaPersonTimer = null;
+let coaStatusTimer = null, coaPersonTimer = null, COA_RESULT_MS = 5000;
 function coaEl(id) { return document.getElementById(id); }
 function coaStrip_(html) { const d = document.createElement("div"); d.innerHTML = String(html || ""); return (d.textContent || "").replace(/\s+/g, " ").trim(); }
 // only the simple formatting the sheet sends (bold, small, line breaks) is kept
@@ -265,8 +265,9 @@ function showScanResult(o) {
     coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
   }
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
-  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), o.keep ? 8000 : 5000);
-  coaPersonTimer = setTimeout(() => coaSetPerson_(null), 15000);            // the name stays a little longer, then the card is cleared
+  const showMs = o.keep ? Math.max(8000, COA_RESULT_MS) : COA_RESULT_MS;        // how long a result stays (Customize Scanner: 3, 5 or 10 seconds)
+  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), showMs);
+  coaPersonTimer = setTimeout(() => coaSetPerson_(null), showMs + 10000);   // the name stays a little longer, then the card is cleared
 }
 // kept for older code that still calls it
 function displayResultOnScreen(msg, textClass) { showScanResult({ kind: String(textClass).indexOf("success") >= 0 ? "success" : "error", msg: msg }); }
@@ -1124,6 +1125,20 @@ function applyScannerTheme(t) {
     document.body.classList.toggle("coa-layout-compact", layout === "compact");
     COA_SOUND = !ok || t.sound !== "off";
     COA_SPEAK = ok && t.speak === "on";
+    // the line under the title, and what the public screen shows (Customize Scanner)
+    const sub = document.querySelector(".hdr-sub");
+    if (sub) {
+      if (!sub.dataset.orig) sub.dataset.orig = sub.innerHTML;                   // the line written in index.html
+      if (ok && typeof t.subtitle === "string" && t.showSubtitle !== undefined) {
+        const txt = t.subtitle.replace(/[\r\n]+/g, " ").slice(0, 120);
+        if (sub.textContent !== txt) sub.textContent = txt;
+        sub.hidden = t.showSubtitle === "off" || !txt;
+      } else { if (sub.innerHTML !== sub.dataset.orig) sub.innerHTML = sub.dataset.orig; sub.hidden = false; }
+    }
+    document.body.classList.toggle("coa-no-counts", ok && t.showCounts === "off");
+    document.body.classList.toggle("coa-no-absent", ok && t.showAbsent === "off");
+    document.body.classList.toggle("coa-no-office", ok && t.showOffice === "off");
+    COA_RESULT_MS = ok && [3, 5, 10].indexOf(t.resultSeconds) >= 0 ? t.resultSeconds * 1000 : 5000;
     coaAnnounce_(ok ? t.announce : "");
     if (!ok) { coaStyle_("coa-theme", ""); const l = document.getElementById("coa-theme-font"); if (l) l.remove(); return; }
     // ---- colors and fonts
