@@ -285,6 +285,44 @@ function updateNetworkUI() {
   else set("online", "Online");
 }
 
+// What the sheet sends (the look, the title, the log-in times and the numbers), shown on the page
+function coaApplySheet_(data, fromMemory) {
+  if (!data || typeof data !== "object") return;
+  if ("theme" in data) applyScannerTheme(data.theme);
+  const titleEl = coaEl("event-title");
+  if (titleEl) { const tt = String(data.title || "").trim() || "Seminar Attendance Scanner"; if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
+  // the log-in / log-out times set on the Home page, under "Ready to Scan"
+  const sched = typeof data.schedule === "string" ? data.schedule.replace(/[<>&]/g, "").slice(0, 120) : "";
+  COA_IDLE.msg = "Show the QR code to the camera." + (sched ? "<br><small>" + sched + "</small>" : "");
+  const card = coaEl("scan-status");
+  if (card && card.classList.contains("idle")) coaEl("st-msg").innerHTML = COA_IDLE.msg;
+  if (!fromMemory && typeof data.present === "number" && typeof data.total === "number") {
+    coaEl("counter-present").textContent = data.present;
+    coaEl("counter-total").textContent = data.total;
+    coaEl("counter-absent").textContent = Math.max(0, data.total - data.present);
+  }
+}
+
+// ---- OFFLINE MODE: the browser keeps its own copy of the page (sw.js), and this device remembers the last look,
+// title, log-in times and logos, so the scanner opens and looks right even without internet
+const COA_LAST_KEY = "coaLastSheet", COA_ASSET_KEY = "coaLastAssets";
+function coaOfflineStart_() {
+  try { if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* no offline copy */ }
+  try {                                                                           // the logos and the uploaded background last received
+    const a = JSON.parse(localStorage.getItem(COA_ASSET_KEY) || "null");
+    if (a && a.url === SCRIPT_URL) { COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg); COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : null; }
+  } catch (e) { /* none kept */ }
+  try {                                                                           // the look, the title and the times last received (the numbers only from today)
+    const m = JSON.parse(localStorage.getItem(COA_LAST_KEY) || "null");
+    if (m && m.url === SCRIPT_URL && m.data) {
+      coaApplySheet_(m.data, true);
+      if (m.day === new Date().toDateString() && typeof m.data.present === "number" && typeof m.data.total === "number") {
+        coaEl("counter-present").textContent = m.data.present; coaEl("counter-total").textContent = m.data.total; coaEl("counter-absent").textContent = Math.max(0, m.data.total - m.data.present);
+      }
+    }
+  } catch (e) { /* none kept */ }
+}
+
 // The numbers (Registered, Present, Absent), the title and the look, from the sheet; every 30 seconds
 async function refreshAttendanceCount() {
   if (!navigator.onLine) return;
@@ -292,19 +330,8 @@ async function refreshAttendanceCount() {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
     const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now(), { redirect: "follow" });
     const data = await res.json();
-    if ("theme" in data) applyScannerTheme(data.theme);
-    const titleEl = coaEl("event-title");
-    if (titleEl) { const tt = String(data.title || "").trim() || "Seminar Attendance Scanner"; if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
-    // the log-in / log-out times set on the Home page, under "Ready to Scan"
-    const sched = typeof data.schedule === "string" ? data.schedule.replace(/[<>&]/g, "").slice(0, 120) : "";
-    COA_IDLE.msg = "Show the QR code to the camera." + (sched ? "<br><small>" + sched + "</small>" : "");
-    const card = coaEl("scan-status");
-    if (card && card.classList.contains("idle")) coaEl("st-msg").innerHTML = COA_IDLE.msg;
-    if (typeof data.present === "number" && typeof data.total === "number") {
-      coaEl("counter-present").textContent = data.present;
-      coaEl("counter-total").textContent = data.total;
-      coaEl("counter-absent").textContent = Math.max(0, data.total - data.present);
-    }
+    coaApplySheet_(data);
+    try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: SCRIPT_URL, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total } })); } catch (eS) { /* not kept */ }
   } catch (err) {
     console.warn("Could not refresh the attendance numbers:", err);
     const titleEl = coaEl("event-title");
@@ -960,6 +987,7 @@ function initManualCheckin() {
 
 document.addEventListener("DOMContentLoaded", () => {
   if (COA_PREVIEW) { coaPreviewStart_(); return; }
+  coaOfflineStart_();
   updateNetworkUI();
 
   // If scans were left in the queue (e.g. page was closed while offline), send them now
@@ -1072,6 +1100,8 @@ function coaLoadAssets_(t) {
     COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg);
     COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : t.assetRev;
     COA_ASSETS.loading = false;
+    try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: SCRIPT_URL, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: COA_ASSETS.bg })); }
+    catch (eK) { try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: SCRIPT_URL, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: "" })); } catch (eK2) { /* too large to keep */ } }
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
