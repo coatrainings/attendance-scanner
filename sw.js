@@ -8,7 +8,7 @@
 //   - The Google Sheet (scans, numbers, logos): never kept here. Scans made offline wait on the device as before.
 // When this file changes, raise the version below so devices take the new list.
 // ====================================================
-const COA_CACHE = "coa-scanner-v1";
+const COA_CACHE = "coa-scanner-v2";
 
 // saved when the scanner is first opened with internet
 const COA_CORE = [
@@ -18,6 +18,9 @@ const COA_CORE = [
   "js/script.js",
   "assets/sounds/barcode_sound_effect_1.mp3",
   "assets/sounds/errorsound.wav",
+  "assets/sounds/chime.mp3",
+  "assets/sounds/beep.mp3",
+  "assets/sounds/ding.mp3",
   "assets/icons/favicon.png",
   "assets/icons/apple-touch-icon.png",
   "assets/background/coafacade.png",
