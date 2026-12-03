@@ -68,10 +68,19 @@
   </div>
 </section>
 
+<!-- Test mode (turned on from Customize Scanner): scans are checked but not recorded -->
+<div id="coa-test" class="coa-test" role="status" hidden>TEST MODE &mdash; scans are checked but <b>not recorded</b>. Turn it off in the console before the participants arrive.</div>
+
 <!-- Today's announcement (set on Customize Scanner) -->
 <div id="coa-announce" class="coa-announce" role="note" hidden>
   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l5 4V5L6 9H4a1 1 0 0 0-1 1z" fill="currentColor"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   <span id="coa-announce-text"></span>
+</div>
+
+<!-- Now and Next: today's sessions from the Course Agenda (Customize Scanner) -->
+<div id="coa-prog" class="coa-prog" hidden>
+  <div id="pg-now" class="pg-item now" hidden><span class="pg-l">Now</span><div class="pg-body"><div class="pg-t"></div><div class="pg-sub"><span class="pg-time"></span><span class="pg-rp"></span></div></div></div>
+  <div id="pg-next" class="pg-item next" hidden><span class="pg-l">Next</span><div class="pg-body"><div class="pg-t"></div><div class="pg-sub"><span class="pg-time"></span><span class="pg-rp"></span></div></div></div>
 </div>
 
 <!-- ==================== MAIN: result on the left, camera on the right ==================== -->
@@ -89,12 +98,21 @@
     </div>
 
     <!-- The participant who just scanned, and today's numbers -->
-    <div class="panel pinfo">
+    <div class="panel pinfo waiting">
       <div class="panel-h">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.5" fill="currentColor"/><path d="M3.5 21c0-4.4 3.8-7.5 8.5-7.5s8.5 3.1 8.5 7.5z" fill="currentColor"/></svg>
         <span>Participant Information</span>
       </div>
       <div class="panel-b">
+        <!-- The evaluation QR, on the last day of the training (Customize Scanner) -->
+        <div id="coa-eval" class="coa-eval" hidden>
+      <img id="ev-img" alt="QR code of the evaluation survey" width="150" height="150">
+      <div class="ev-text">
+        <div class="ev-h">Please answer the evaluation</div>
+        <div class="ev-m">Scan this QR code with your phone&rsquo;s camera. It takes only a few minutes. Thank you!</div>
+        <div id="ev-url" class="ev-url"></div>
+      </div>
+    </div>
         <div class="pi-top">
           <div class="pi-who">
             <div id="pi-name" class="pi-name waiting">Waiting for a scan</div>
