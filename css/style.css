@@ -646,3 +646,91 @@ body.coa-night .ev-m { color: #cbd5e1; }
 .coa-test[hidden] { display: none; }
 body.coa-testing .status-card { outline: 3px dashed #ca8a04; outline-offset: -3px; }
 .r-dot.test { background: #ca8a04; }
+
+/* ====================================================
+   LAPTOPS, MONITORS AND PROJECTORS (wider than a phone): the whole scanner fits the screen, no scrolling.
+   The top and bottom keep their size; the middle takes what is left (the camera view shrinks first).
+   On shorter screens the spacing gets tighter, then the less important lines are hidden. Phones still scroll.
+   ==================================================== */
+.manual-btn { padding: .38em 1em; font-size: clamp(.82rem, .76rem + .2vw, .98rem); gap: .45em; box-shadow: none; }
+.manual-btn .ico { width: 1.1em; height: 1.1em; }
+@media (min-width: 901px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px) {
+  html, body { height: 100%; overflow: hidden; }
+  body { height: 100vh; height: 100dvh; min-height: 0; }
+  .coa-test, .coa-announce, .coa-prog { flex: none; }
+  .coa-main { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .col-left { min-height: 0; overflow: hidden; }
+  .status-card { flex: none; }
+  .pinfo { flex: 1 1 0; min-height: 0; }
+  .pinfo .panel-b { min-height: 0; overflow: hidden; }
+  .scan-panel { min-height: 0; height: 100%; }
+  .scan-view { flex: 1 1 0; min-height: 0; }
+  .coa-foot { padding-top: clamp(8px, 1.2vh, 14px); padding-bottom: clamp(30px, 5.5vh, 64px); }
+  .coa-wave { height: clamp(26px, 5vh, 60px); }
+  .coa-eval img { width: clamp(80px, 13vh, 136px); }
+}
+@media (min-width: 901px) and (max-height: 760px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px) and (max-height: 760px) {
+  .coa-hdr { min-height: 82px; }
+  .hdr-inner { padding-top: 4px; padding-bottom: 8px; }
+  .side-logo { height: clamp(52px, 10vh, 76px); }
+  #event-title { font-size: clamp(1.05rem, .7rem + 1.1vw, 1.6rem); }
+  .coa-bar, .coa-main { margin-top: 8px; }
+  .coa-bar { padding-top: 4px; padding-bottom: 4px; }
+  .bar-clock { font-size: clamp(1.2rem, .85rem + 1vw, 1.6rem); }
+  .coa-announce, .coa-prog { margin-top: 8px; }
+  .coa-announce { padding: .4em .9em; font-size: clamp(.9rem, .75rem + .4vw, 1.1rem); }
+  .col-left { gap: 8px; }
+  .status-card { padding: 8px 18px; }
+  .st-icon { width: 42px; height: 42px; }
+  .st-title { font-size: clamp(1.1rem, .75rem + 1.1vw, 1.6rem); }
+  .panel-h { padding-top: 6px; padding-bottom: 6px; font-size: clamp(.95rem, .8rem + .35vw, 1.15rem); }
+  .panel-b { padding-top: 8px; padding-bottom: 10px; }
+  .pi-name { font-size: clamp(1.3rem, .9rem + 1.2vw, 2rem); }
+  .stat { padding-top: 5px; padding-bottom: 5px; }
+  .stat-num { font-size: clamp(1.2rem, .9rem + .9vw, 1.7rem); }
+  .scan-foot { padding: 6px 12px; font-size: clamp(.85rem, .75rem + .3vw, 1.05rem); }
+}
+@media (min-width: 901px) and (max-height: 660px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px) and (max-height: 660px) {
+  .hdr-sub { display: none; }
+  .coa-hdr { min-height: 64px; }
+  .side-logo { height: clamp(44px, 9vh, 60px); }
+  .pi-when { display: none; }
+  .pinfo .panel-h { display: none; }
+  .coa-test { padding: .3em 1em; }
+  .coa-foot { padding-bottom: 30px; }
+  .coa-wave { height: 26px; }
+}
+@media (min-width: 901px) and (max-height: 560px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px) and (max-height: 560px) {
+  .coa-hdr { min-height: 0; }
+  .hdr-inner { padding-top: 4px; padding-bottom: 4px; }
+  .side-logo { height: 40px; }
+  #event-title { -webkit-line-clamp: 1; line-clamp: 1; font-size: 1rem; }
+  .pi-office { display: none; }
+  .status-card { padding: 6px 14px; }
+  .st-icon { width: 34px; height: 34px; }
+  .recent-strip { display: none; }
+}
+/* the automatic fit (script.js, coaFit_): steps added only while something would not fit on a laptop or projector screen */
+body.fit1 .pi-when, body.fit1 .pinfo .panel-h { display: none; }
+body.fit2 .hdr-sub, body.fit2 .ev-m, body.fit2 .ev-url { display: none; }
+body.fit2 .coa-eval img { width: clamp(86px, 12vh, 110px); }
+body.fit2 .status-card { padding-top: 6px; padding-bottom: 6px; }
+body.fit3 .pi-office, body.fit3 .recent-strip { display: none; }
+body.fit3 .coa-announce { padding: .3em .8em; font-size: .95rem; }
+body.fit4 .stat-lbl { display: none; }
+body.fit4 .pg-sub { display: none; }
+body.fit5 .coa-prog { display: none; }
+
+/* a small projector (800 x 600) or a tablet held sideways: two columns like a laptop, not the phone layout */
+@media (max-width: 900px) and (min-width: 760px) and (orientation: landscape) and (min-height: 440px) {
+  .coa-main { grid-template-columns: minmax(0, 0.94fr) minmax(0, 1fr); }
+  .col-left { display: flex; }
+  .status-card, .scan-panel { order: 0; }
+  .scan-view { height: auto; }
+  .coa-wave { display: block; }
+  .coa-bar { flex-wrap: nowrap; }
+  .station-btn { max-width: 120px; }
+}
+body.fit6 .coa-test { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; padding: .25em .8em; }
+body.fit6 .st-msg small, body.fit6 .scan-foot { display: none; }
+body.fit6 .station-btn { display: none; }
