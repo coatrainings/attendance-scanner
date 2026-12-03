@@ -1217,6 +1217,9 @@ function applyScannerTheme(t) {
     document.body.classList.toggle("coa-layout-big", layout === "big");
     document.body.classList.toggle("coa-layout-compact", layout === "compact");
     COA_SOUND = !ok || t.sound !== "off";
+    // the sound after a scan: the standard one, or a chime, a beep or a soft ding (Customize Scanner)
+    const SND = { chime: "assets/sounds/chime.mp3", beep: "assets/sounds/beep.mp3", ding: "assets/sounds/ding.mp3" }, want = ok && SND[t.sound] ? SND[t.sound] : "assets/sounds/barcode_sound_effect_1.mp3";
+    if (successAudio && successAudio.getAttribute("src") !== want) { successAudio.setAttribute("src", want); try { successAudio.load(); } catch (eA) { /* loads when played */ } }
     COA_SPEAK = ok && t.speak === "on";
     // the line under the title, and what the public screen shows (Customize Scanner)
     const sub = document.querySelector(".hdr-sub");
