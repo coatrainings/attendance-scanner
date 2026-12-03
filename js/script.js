@@ -253,6 +253,7 @@ function showScanResult(o) {
     kind = "warn";
     o = Object.assign({}, o, { title: "Recorded \u2014 Late" });
     msg += "<br><small>Arrived " + coaStrip_(o.late.at) + " \u2022 log-in time " + coaStrip_(o.late.start) + "</small>";
+    if (o.late.note) msg += "<br><b>" + coaStrip_(o.late.note) + "</b>";            // the coordinator's note for late arrivals
   }
   let person = o.person || null;
   if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
@@ -1208,12 +1209,12 @@ function coaPreviewState_(state) {
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   if (state === "idle") { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaSetPerson_(null); return; }
   const greet = coaPreviewGreeting_ || "Welcome, <strong>Juan Dela Cruz</strong>!";
-  if (state === "late") coaSetStatus_("warn", "Recorded \u2014 Late", greet + "<br><small>Arrived 8:42 AM \u2022 log-in time 8:00 AM</small>");
+  if (state === "late") coaSetStatus_("warn", "Recorded \u2014 Late", greet + "<br><small>Arrived 8:42 AM \u2022 log-in time 8:00 AM</small>" + (coaPreviewLateNote_ ? "<br><b>" + coaPreviewLateNote_ + "</b>" : ""));
   else if (state === "error") coaSetStatus_("error", "Invalid QR Code", "This QR code is not valid for this training.<br><small>Please go to the registration desk.</small>");
   else coaSetStatus_("success", "Attendance Recorded", greet);
   if (state !== "error") coaSetPerson_(sample, new Date()); else coaSetPerson_(null);
 }
-let coaPreviewGreeting_ = "";
+let coaPreviewGreeting_ = "", coaPreviewLateNote_ = "";
 function coaPreviewStart_() {
   updateClockAndDate(); setInterval(updateClockAndDate, 1000);
   ["coa-station", "manual-open-btn", "coa-fs-btn"].forEach(id => { const el = coaEl(id); if (el) el.disabled = true; });
@@ -1239,6 +1240,7 @@ function coaPreviewStart_() {
     if (te && te.textContent !== tt) te.textContent = tt;
     if (typeof d.schedule === "string") COA_IDLE.msg = "Show the QR code to the camera." + (d.schedule ? "<br><small>" + d.schedule.replace(/[<>&]/g, "") + "</small>" : "");
     coaPreviewGreeting_ = typeof d.greeting === "string" ? coaSafeHtml_(d.greeting) : "";
+    coaPreviewLateNote_ = typeof d.lateNote === "string" ? coaStrip_(d.lateNote).slice(0, 120) : "";
     coaPreviewState_(d.state || "success");
     const mode = d.mode === "handheld" ? "handheld" : "camera";
     document.body.classList.toggle("coa-handheld", mode === "handheld");
