@@ -358,6 +358,36 @@ function coaExtrasTick_() {
 }
 setInterval(coaExtrasTick_, 30000);
 
+// ---- FIT THE SCREEN (laptops, monitors, projectors): nothing may be cut off or need scrolling. When something does not fit,
+// the less important lines are hidden one step at a time (style.css: body.fit1 ... fit6). Phones keep scrolling.
+const COA_FIT_STEPS = ["fit1", "fit2", "fit3", "fit4", "fit5", "fit6"];
+let coaFitQueued = false;
+function coaFits_() {
+  const H = window.innerHeight, de = document.documentElement;
+  if (de.scrollHeight > H + 1) return false;
+  for (const sel of [".col-left", ".pinfo .panel-b", ".scan-panel"]) { const e = document.querySelector(sel); if (e && e.scrollHeight > e.clientHeight + 1) return false; }
+  const st = document.querySelector(".stats"); if (st && st.getBoundingClientRect().bottom > H) return false;
+  return true;
+}
+function coaFit_() {
+  coaFitQueued = false;
+  const b = document.body; if (!b) return;
+  COA_FIT_STEPS.forEach(c => b.classList.remove(c));
+  if (!window.matchMedia("(min-width: 901px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px)").matches) { if (coaFitObs) coaFitObs.takeRecords(); return; }   // phones and small tablets scroll
+  for (let i = 0; i < COA_FIT_STEPS.length && !coaFits_(); i++) b.classList.add(COA_FIT_STEPS[i]);
+  if (coaFitObs) coaFitObs.takeRecords();                                             // its own changes do not start it again
+}
+function coaFitSoon_() { if (coaFitQueued) return; coaFitQueued = true; requestAnimationFrame(() => requestAnimationFrame(coaFit_)); }
+window.addEventListener("resize", coaFitSoon_);
+let coaFitObs = null;
+try {
+  coaFitObs = new MutationObserver(recs => {                                        // the clock ticking does not count
+    if (recs.some(r => { const el = r.target.nodeType === 1 ? r.target : r.target.parentElement; return !(el && el.closest && el.closest("#digital-clock, #digital-date")); })) coaFitSoon_();
+  });
+  coaFitObs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "src"], characterData: true });
+} catch (e) { /* fits on resize */ }
+document.addEventListener("DOMContentLoaded", coaFitSoon_);
+
 // ---- OFFLINE MODE: the browser keeps its own copy of the page (sw.js), and this device remembers the last look,
 // title, log-in times and logos, so the scanner opens and looks right even without internet
 const COA_LAST_KEY = "coaLastSheet", COA_ASSET_KEY = "coaLastAssets";
