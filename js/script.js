@@ -66,9 +66,15 @@ function coaSubmit_(decodedText, source) {
 
   if (navigator.onLine) {
     sendScanToBackend(scanData);
+  } else if (COA_TEST) {
+    coaTestOffline_(scanData);
   } else {
     saveToOfflineQueue(scanData);
   }
+}
+// test mode without internet: nothing is kept (a test scan must never be sent later as a real one)
+function coaTestOffline_(scanData) {
+  playError("Test mode: no internet, so the code could not be checked. Nothing was saved.", { title: "Test Scan \u2014 Offline", person: { id: scanData.id }, recent: true, test: true });
 }
 
 function onScanError(errorMessage) {
@@ -99,7 +105,7 @@ function sendScanToBackend(scanData) {
     })
     .then(data => {
       if (data.status === "success") {
-        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late, recent: true });
+        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late, recent: true, test: !!data.test });
         refreshAttendanceCount();
       } else {
         playError(data.message || "ID Not Found or Cooldown Active", { person: data.person || { id: scanData.id }, recent: true });
@@ -107,7 +113,7 @@ function sendScanToBackend(scanData) {
     })
     .catch(err => {
       console.warn("Network request failed. Saving scan to offline queue.", err);
-      saveToOfflineQueue(scanData);
+      if (COA_TEST) coaTestOffline_(scanData); else saveToOfflineQueue(scanData);
     });
 }
 
@@ -233,6 +239,7 @@ function coaSetStatus_(kind, title, msgHtml) {
 }
 function coaSetPerson_(p, when) {
   const nm = coaEl("pi-name"), of = coaEl("pi-office"), tm = coaEl("pi-time"); if (!nm) return;
+  const box = document.querySelector(".pinfo"); if (box) box.classList.toggle("waiting", !p);   // waiting: the evaluation QR may show here (last day)
   if (!p) {
     nm.textContent = "Waiting for a scan"; nm.classList.add("waiting");
     of.textContent = "The participant’s name and office appear here.";
@@ -251,10 +258,11 @@ function showScanResult(o) {
   let msg = String(o.msg || "");
   if (o.late && typeof o.late === "object" && kind === "success") {            // the first scan of the day came after the log-in time and its grace period
     kind = "warn";
-    o = Object.assign({}, o, { title: "Recorded \u2014 Late" });
+    o = Object.assign({}, o, { title: o.test ? "Test Scan \u2014 Late (Not Recorded)" : "Recorded \u2014 Late" });
     msg += "<br><small>Arrived " + coaStrip_(o.late.at) + " \u2022 log-in time " + coaStrip_(o.late.start) + "</small>";
     if (o.late.note) msg += "<br><b>" + coaStrip_(o.late.note) + "</b>";            // the coordinator's note for late arrivals
   }
+  if (o.test && kind === "success" && !o.title) o = Object.assign({}, o, { title: "Test Scan \u2014 Not Recorded" });   // test mode: checked, not recorded
   let person = o.person || null;
   if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
     const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
@@ -265,8 +273,8 @@ function showScanResult(o) {
   if (kind === "success" || o.late) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
   if (o.recent) {                                                                // the recent scans list
     const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
-    const status = o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
-    const note = status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
+    const status = o.test ? "test" : o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
+    const note = status === "test" ? "Test, not recorded" : status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
     const invalid = status === "error" && /not valid/i.test(coaStrip_(msg));
     coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
   }
@@ -302,7 +310,53 @@ function coaApplySheet_(data, fromMemory) {
     coaEl("counter-total").textContent = data.total;
     coaEl("counter-absent").textContent = Math.max(0, data.total - data.present);
   }
+  // Now and Next, the evaluation QR and test mode (from memory: only what was received today)
+  const today = !fromMemory || fromMemory === "today";
+  COA_PROG = today && Array.isArray(data.program) ? data.program.filter(x => x && typeof x.s === "number" && typeof x.e === "number").slice(0, 40) : [];
+  COA_EVAL = today && data.evalQr && typeof data.evalQr === "object" && /^https?:\/\//i.test(String(data.evalQr.url || "")) ? data.evalQr : null;
+  COA_TEST = today && data.testMode === true;
+  coaExtrasTick_();
 }
+
+// ---- NOW AND NEXT (today's sessions from the Course Agenda), THE EVALUATION QR (last day) and TEST MODE
+let COA_PROG = [], COA_EVAL = null, COA_TEST = false;
+function coaMinNow_() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+function coaMinText_(m) { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m / 60), mm = m % 60; return m === 720 ? "12:00 NN" : (h % 12 || 12) + ":" + String(mm).padStart(2, "0") + (h < 12 ? " AM" : " PM"); }
+function coaExtrasTick_() {
+  const now = coaMinNow_();
+  // Now and Next
+  const bar = coaEl("coa-prog");
+  if (bar) {
+    const cur = COA_PROG.filter(x => x.s <= now && now < x.e).pop() || null;
+    const nxt = COA_PROG.filter(x => x.s > now && (!cur || x.s >= cur.s))[0] || null;
+    const fill = (id, x, label) => {
+      const box = coaEl(id); if (!box) return;
+      box.hidden = !x; if (!x) return;
+      box.querySelector(".pg-l").textContent = label;
+      box.querySelector(".pg-t").textContent = x.t;
+      box.querySelector(".pg-rp").textContent = x.rp ? x.rp : "";
+      box.querySelector(".pg-time").textContent = coaMinText_(x.s) + " \u2013 " + coaMinText_(x.e);
+    };
+    fill("pg-now", cur, "Now");
+    fill("pg-next", nxt, cur ? "Next" : "Up next");
+    bar.hidden = !(cur || nxt);
+  }
+  // the evaluation QR, from the time the coordinator chose on the last day
+  const ev = coaEl("coa-eval");
+  if (ev) {
+    const on = !!COA_EVAL && now >= Number(COA_EVAL.from || 0);
+    ev.hidden = !on;
+    if (on) {
+      const img = coaEl("ev-img"), src = /^data:image\/png;base64,/.test(String(COA_EVAL.img || "")) ? COA_EVAL.img : "https://quickchart.io/qr?size=300&margin=1&text=" + encodeURIComponent(COA_EVAL.url);
+      if (img && img.getAttribute("src") !== src) img.setAttribute("src", src);
+      const u = coaEl("ev-url"); if (u) { let host = ""; try { host = new URL(COA_EVAL.url).hostname.replace(/^www\./, ""); } catch (e) { host = ""; } u.textContent = host; }
+    }
+  }
+  // test mode
+  document.body.classList.toggle("coa-testing", COA_TEST);
+  const tb = coaEl("coa-test"); if (tb) tb.hidden = !COA_TEST;
+}
+setInterval(coaExtrasTick_, 30000);
 
 // ---- OFFLINE MODE: the browser keeps its own copy of the page (sw.js), and this device remembers the last look,
 // title, log-in times and logos, so the scanner opens and looks right even without internet
@@ -316,7 +370,7 @@ function coaOfflineStart_() {
   try {                                                                           // the look, the title and the times last received (the numbers only from today)
     const m = JSON.parse(localStorage.getItem(COA_LAST_KEY) || "null");
     if (m && m.url === SCRIPT_URL && m.data) {
-      coaApplySheet_(m.data, true);
+      coaApplySheet_(m.data, m.day === new Date().toDateString() ? "today" : true);
       if (m.day === new Date().toDateString() && typeof m.data.present === "number" && typeof m.data.total === "number") {
         coaEl("counter-present").textContent = m.data.present; coaEl("counter-total").textContent = m.data.total; coaEl("counter-absent").textContent = Math.max(0, m.data.total - m.data.present);
       }
@@ -332,7 +386,7 @@ async function refreshAttendanceCount() {
     const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now(), { redirect: "follow" });
     const data = await res.json();
     coaApplySheet_(data);
-    try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: SCRIPT_URL, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total } })); } catch (eS) { /* not kept */ }
+    try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: SCRIPT_URL, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total, program: data.program, evalQr: data.evalQr, testMode: data.testMode } })); } catch (eS) { /* not kept */ }
   } catch (err) {
     console.warn("Could not refresh the attendance numbers:", err);
     const titleEl = coaEl("event-title");
@@ -756,7 +810,7 @@ async function confirmManual() {
 
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message, { title: "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual" });
+      playSuccess(result.message, { title: result.test ? "Test Check-in \u2014 Not Recorded" : "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual", test: !!result.test });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       // The code stopped being valid (changed or locked out): ask for it again
@@ -1175,6 +1229,7 @@ function applyScannerTheme(t) {
       } else { if (sub.innerHTML !== sub.dataset.orig) sub.innerHTML = sub.dataset.orig; sub.hidden = false; }
     }
     document.body.classList.toggle("coa-no-counts", ok && t.showCounts === "off");
+    document.body.classList.toggle("coa-no-prog", ok && t.showProgram === "off");             // Now and Next turned off
     document.body.classList.toggle("coa-no-absent", ok && t.showAbsent === "off");
     document.body.classList.toggle("coa-no-office", ok && t.showOffice === "off");
     COA_RESULT_MS = ok && [3, 5, 10].indexOf(t.resultSeconds) >= 0 ? t.resultSeconds * 1000 : 5000;
@@ -1229,6 +1284,9 @@ function coaPreviewStart_() {
     { name: "Pedro Reyes", status: "ok", note: "", t: Date.now() - 120000 }
   ];
   coaRecentRender_();
+  const nm = coaMinNow_();                                                        // a sample Now and Next for the preview
+  COA_PROG = [{ s: nm - 30, e: nm + 45, t: "Session 3: Laws and Regulations on Government Expenditures", rp: "Atty. Maria Santos" }, { s: nm + 60, e: nm + 150, t: "Session 4: Procurement Workshop", rp: "Mr. Juan Reyes" }];
+  coaExtrasTick_();
   coaPreviewState_("success");
   window.addEventListener("message", e => {
     if (!COA_PV_ORIGIN.test(String(e.origin || ""))) return;                     // only the Coordinator Console
