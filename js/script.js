@@ -37,9 +37,20 @@ async function coaRosterFetch_(pin) {
   if (COA_PREVIEW || !navigator.onLine) return false;
   if (!pin && !(coaRoster && coaRoster.key)) return false;
   const r = await postToBackend(pin ? { action: "roster", pin: pin } : { action: "roster", key: coaRoster.key });
-  if (r && r.status === "success") { coaRosterSave_(r); return true; }
+  if (r && r.status === "success" && Array.isArray(r.list)) { coaRosterSave_(r); return true; }
   if (!pin && r && r.status === "error") coaRosterClear_();                     // the key expired or this is a new training: ask for the code again
+  coaRosterWhy = (r && r.message) || "The sheet did not send the participant list.";
   return false;
+}
+let coaRosterWhy = "";                // the sheet's reason when the list could not be loaded
+// the message after turning instant names on
+function coaInstantResult_(ok) {
+  if (ok) {
+    const n = coaRoster ? Object.keys(coaRoster.map).length : 0;
+    playSuccess(n + " participant" + (n === 1 ? "" : "s") + " loaded. Names now show the moment a QR code is read on this device.", { title: "Instant Names On", keep: true });
+  } else {
+    playError(coaRosterWhy || "The participant list could not be loaded. Try again in a moment.", { title: "Instant Names Not On", keep: true });
+  }
 }
 function coaRosterRefresh_() { if (coaRoster) coaRosterFetch_().catch(() => { /* next time */ }); }
 // "14-K7Q2" -> { id, name, office } when it is on the list and its check code is right
@@ -65,8 +76,8 @@ function coaInstantClick_() {
   }
   if (!navigator.onLine) { playError("Turning on instant names needs an internet connection."); return; }
   if (manualPin) {                                                              // Manual Check is already unlocked on this device
-    coaRosterFetch_(manualPin).then(ok => ok ? playSuccess("Names now show the moment a QR code is read on this device.", { title: "Instant Names On", keep: true })
-                                             : playError("The participant list could not be loaded. Try again in a moment.")).catch(() => playError("Connection problem. Try again in a moment."));
+    coaRosterWhy = "";
+    coaRosterFetch_(manualPin).then(coaInstantResult_).catch(() => { coaRosterWhy = "Connection problem. Try again in a moment."; coaInstantResult_(false); });
     return;
   }
   openManualModal();
@@ -823,11 +834,11 @@ async function unlockManual() {
       manualPin = pin;
       manualParticipants = result.participants || [];
       const fromInstant = coaInstantAsk; coaInstantAsk = false;
-      const got = coaRosterFetch_(pin).catch(() => false);                     // instant names on this device
+      coaRosterWhy = "";
+      const got = coaRosterFetch_(pin).catch(() => { coaRosterWhy = "Connection problem. Try again in a moment."; return false; });   // instant names on this device
       if (fromInstant) {
         closeManualModal();
-        got.then(ok => ok ? playSuccess("Names now show the moment a QR code is read on this device.", { title: "Instant Names On", keep: true })
-                          : playError("The participant list could not be loaded. Try again in a moment."));
+        got.then(coaInstantResult_);
       } else goToManualSearch();
     } else {
       errorEl.textContent = result.message || "Incorrect security code.";
