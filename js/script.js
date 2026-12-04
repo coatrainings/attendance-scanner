@@ -12,6 +12,68 @@ const API_KEY = "COA_SEMINAR_2026_SECURE_TOKEN_9981";
 const DEPLOYMENT_ID = (SCRIPT_URL.split("/s/")[1] || SCRIPT_URL).split("/")[0];
 const QUEUE_STORAGE_KEY = "attendance_offline_queue_" + DEPLOYMENT_ID;
 
+// ---- INSTANT NAMES: this training's participant list kept on the device, so the name shows the moment a QR code is read.
+// The sheet still checks and records every scan; its answer (Recorded, Late, Already Logged...) follows a moment later.
+// The list is given once for the security code (unlocking Manual Check, or the lightning button), then kept up to date with a
+// device key until two days after the training. Without it, the scanner simply waits for the sheet as before.
+const COA_ROSTER_KEY = "coaRoster_" + DEPLOYMENT_ID;
+let coaRoster = null;                 // { key, exp, at, map: { "14": { c: "K7Q2", n: "Juan D. Cruz", o: "Office" } } }
+let coaScanSeq = 0;                   // the newest scan on this device (an older scan's answer does not replace the newer name)
+function coaRosterLoad_() {
+  coaRoster = null;
+  try { const r = JSON.parse(localStorage.getItem(COA_ROSTER_KEY) || "null"); if (r && r.map && Number(r.exp) > Date.now()) coaRoster = r; else localStorage.removeItem(COA_ROSTER_KEY); } catch (e) { coaRoster = null; }
+  coaRosterPaint_();
+}
+function coaRosterSave_(d) {
+  const map = {};
+  (Array.isArray(d.list) ? d.list : []).forEach(p => { if (p && p.i) map[String(p.i)] = { c: String(p.c || "").toUpperCase(), n: String(p.n || ""), o: String(p.o || "") }; });
+  coaRoster = { key: String(d.key || ""), exp: Number(d.exp) || 0, at: Date.now(), map: map };
+  try { localStorage.setItem(COA_ROSTER_KEY, JSON.stringify(coaRoster)); } catch (e) { /* this session only */ }
+  coaRosterPaint_();
+}
+function coaRosterClear_() { coaRoster = null; try { localStorage.removeItem(COA_ROSTER_KEY); } catch (e) { /* gone */ } coaRosterPaint_(); }
+// with the security code (first time) or the device key (updates); true when the list was received
+async function coaRosterFetch_(pin) {
+  if (COA_PREVIEW || !navigator.onLine) return false;
+  if (!pin && !(coaRoster && coaRoster.key)) return false;
+  const r = await postToBackend(pin ? { action: "roster", pin: pin } : { action: "roster", key: coaRoster.key });
+  if (r && r.status === "success") { coaRosterSave_(r); return true; }
+  if (!pin && r && r.status === "error") coaRosterClear_();                     // the key expired or this is a new training: ask for the code again
+  return false;
+}
+function coaRosterRefresh_() { if (coaRoster) coaRosterFetch_().catch(() => { /* next time */ }); }
+// "14-K7Q2" -> { id, name, office } when it is on the list and its check code is right
+function coaRosterFind_(text) {
+  if (!coaRoster || Number(coaRoster.exp) < Date.now()) return null;
+  const m = /^(.+)-([A-Za-z0-9]{4})$/.exec(String(text || "").trim()); if (!m) return null;
+  const id = m[1].trim(), p = coaRoster.map[id];
+  return p && p.n && p.c === m[2].toUpperCase() ? { id: id, name: p.n, office: p.o } : null;
+}
+function coaRosterPaint_() {
+  const b = document.getElementById("coa-instant"); if (!b) return;
+  const on = !!coaRoster;
+  b.classList.toggle("on", on);
+  b.title = on ? "Instant names are on for this device (until " + new Date(coaRoster.exp).toLocaleDateString("en-US", { month: "short", day: "numeric" }) + "). Click to turn them off."
+               : "Instant names: show the participant's name the moment the QR code is read. Click and type the security code once.";
+  b.setAttribute("aria-pressed", on ? "true" : "false");
+}
+let coaInstantAsk = false;            // Manual Check was opened from the lightning button: close it once unlocked
+function coaInstantClick_() {
+  if (coaRoster) {
+    if (window.confirm("Turn off instant names on this device? The scanner will wait for the sheet before showing a name.")) coaRosterClear_();
+    return;
+  }
+  if (!navigator.onLine) { playError("Turning on instant names needs an internet connection."); return; }
+  if (manualPin) {                                                              // Manual Check is already unlocked on this device
+    coaRosterFetch_(manualPin).then(ok => ok ? playSuccess("Names now show the moment a QR code is read on this device.", { title: "Instant Names On", keep: true })
+                                             : playError("The participant list could not be loaded. Try again in a moment.")).catch(() => playError("Connection problem. Try again in a moment."));
+    return;
+  }
+  openManualModal();
+  coaInstantAsk = true;
+  const tt = document.getElementById("manual-title"); if (tt) tt.textContent = "Turn On Instant Names";
+}
+
 // Local Audio Elements & Status Badge
 const successAudio = document.getElementById("scan-sound");
 const errorAudio = document.getElementById("error-sound");
@@ -63,14 +125,25 @@ function coaSubmit_(decodedText, source) {
     userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : ""), // Metadata for audit log
     station: coaStation                                                   // the name of this scanner station (kept with a scan saved offline)
   };
+  scanData.seq = ++coaScanSeq;                                            // on this device only (not sent)
 
   if (navigator.onLine) {
+    const hit = COA_PREVIEW ? null : coaRosterFind_(scannedId);
+    if (hit) coaShowPending_(hit);                                        // instant name; the sheet's answer replaces the line above it
     sendScanToBackend(scanData);
   } else if (COA_TEST) {
     coaTestOffline_(scanData);
   } else {
     saveToOfflineQueue(scanData);
   }
+}
+// the name at once, while the sheet records the scan
+function coaShowPending_(p) {
+  clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
+  const nm = document.createElement("b"); nm.textContent = p.name;
+  coaSetStatus_("busy", "Recording\u2026", nm.outerHTML);
+  coaSetPerson_({ id: p.id, name: p.name, office: p.office }, new Date());
+  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), 20000);   // if the sheet never answers
 }
 // test mode without internet: nothing is kept (a test scan must never be sent later as a real one)
 function coaTestOffline_(scanData) {
@@ -104,11 +177,15 @@ function sendScanToBackend(scanData) {
       return response.json();
     })
     .then(data => {
+      const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
       if (data.status === "success") {
-        playSuccess(data.message, { person: data.person || { id: scanData.id }, late: data.late, recent: true, test: !!data.test });
+        const o = { person: data.person || { id: scanData.id }, late: data.late, recent: true, test: !!data.test };
+        if (older) showScanResult(Object.assign({ kind: "success", msg: data.message, quiet: true }, o)); else playSuccess(data.message, o);
         refreshAttendanceCount();
+        if (coaRoster && data.person && data.person.id && !coaRoster.map[String(data.person.id)]) coaRosterRefresh_();   // e.g. a walk-in added on another device
       } else {
-        playError(data.message || "ID Not Found or Cooldown Active", { person: data.person || { id: scanData.id }, recent: true });
+        const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true };
+        if (older) showScanResult(Object.assign({ kind: "error", msg: data.message || "Scan not recorded", quiet: true }, o)); else playError(data.message || "ID Not Found or Cooldown Active", o);
       }
     })
     .catch(err => {
@@ -121,7 +198,7 @@ function saveToOfflineQueue(scanData) {
   offlineQueue.push(scanData);
   localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
   
-  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: { id: scanData.id }, recent: "offline" });
+  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: coaRosterFind_(scanData.id) || { id: scanData.id }, recent: "offline" });
   updateNetworkUI();
 }
 
@@ -263,6 +340,7 @@ function showScanResult(o) {
     if (o.late.note) msg += "<br><b>" + coaStrip_(o.late.note) + "</b>";            // the coordinator's note for late arrivals
   }
   if (o.test && kind === "success" && !o.title) o = Object.assign({}, o, { title: "Test Scan \u2014 Not Recorded" });   // test mode: checked, not recorded
+  if (o.quiet) { if (o.recent) coaRecentFromResult_(o, kind, msg); return; }       // the answer for an older scan: the newer name stays on screen
   let person = o.person || null;
   if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
     const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
@@ -271,17 +349,20 @@ function showScanResult(o) {
   if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
   else if (person && person.name) coaSetPerson_(person, null);
   if (kind === "success" || o.late) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
-  if (o.recent) {                                                                // the recent scans list
+  if (o.recent) coaRecentFromResult_(o, kind, msg);                              // the recent scans list
+  clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
+  const showMs = o.keep ? Math.max(8000, COA_RESULT_MS) : COA_RESULT_MS;        // how long a result stays (Customize Scanner: 3, 5 or 10 seconds)
+  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), showMs);
+  coaPersonTimer = setTimeout(() => coaSetPerson_(null), showMs + 10000);   // the name stays a little longer, then the card is cleared
+}
+function coaRecentFromResult_(o, kind, msg) {
+  {
     const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
     const status = o.test ? "test" : o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
     const note = status === "test" ? "Test, not recorded" : status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
     const invalid = status === "error" && /not valid/i.test(coaStrip_(msg));
     coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
   }
-  clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
-  const showMs = o.keep ? Math.max(8000, COA_RESULT_MS) : COA_RESULT_MS;        // how long a result stays (Customize Scanner: 3, 5 or 10 seconds)
-  coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), showMs);
-  coaPersonTimer = setTimeout(() => coaSetPerson_(null), showMs + 10000);   // the name stays a little longer, then the card is cleared
 }
 // kept for older code that still calls it
 function displayResultOnScreen(msg, textClass) { showScanResult({ kind: String(textClass).indexOf("success") >= 0 ? "success" : "error", msg: msg }); }
@@ -714,6 +795,7 @@ function openManualModal() {
 
 function closeManualModal() {
   manualOpen = false;
+  coaInstantAsk = false;
   manualEl("manual-overlay").hidden = true;
 }
 
@@ -740,7 +822,13 @@ async function unlockManual() {
     if (result.status === "success") {
       manualPin = pin;
       manualParticipants = result.participants || [];
-      goToManualSearch();
+      const fromInstant = coaInstantAsk; coaInstantAsk = false;
+      const got = coaRosterFetch_(pin).catch(() => false);                     // instant names on this device
+      if (fromInstant) {
+        closeManualModal();
+        got.then(ok => ok ? playSuccess("Names now show the moment a QR code is read on this device.", { title: "Instant Names On", keep: true })
+                          : playError("The participant list could not be loaded. Try again in a moment."));
+      } else goToManualSearch();
     } else {
       errorEl.textContent = result.message || "Incorrect security code.";
       manualEl("manual-pin").select();
@@ -895,6 +983,7 @@ async function saveWalkIn() {
     });
     if (result.status === "success") {
       if (result.participant) manualParticipants.push(result.participant);
+      coaRosterRefresh_();
       closeManualModal();
       playSuccess(result.message, { title: "Walk-in Checked In", person: result.person || result.participant, recent: "Walk-in" });
       refreshAttendanceCount();
@@ -1089,6 +1178,10 @@ document.addEventListener("DOMContentLoaded", () => {
   coaRecentLoad_();
   coaStationPaint_();
   if (coaEl("coa-station")) coaEl("coa-station").onclick = coaStationEdit_;
+  coaRosterLoad_();
+  if (coaEl("coa-instant")) coaEl("coa-instant").onclick = coaInstantClick_;
+  coaRosterRefresh_();
+  setInterval(coaRosterRefresh_, 5 * 60000);                                   // new or changed participants (every 5 minutes)
   document.querySelectorAll(".mode-sw button").forEach(b => { b.onclick = () => { b.blur(); coaSetMode_(b.getAttribute("data-m")); }; });
   setInterval(coaFocusState_, 1500);
   refreshAttendanceCount();
