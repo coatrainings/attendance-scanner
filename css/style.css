@@ -228,6 +228,13 @@ body::before {                                   /* the veil over the background
 .status-card.error .st-icon   { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='%23fff' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .status-card.warn .st-icon    { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 5v9' stroke='%23fff' stroke-width='3.2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='19' r='2' fill='%23fff'/%3E%3C/svg%3E"); }
 .status-card.pop { animation: coaFade .25s ease-out; }
+/* instant names: the name shows at once while the sheet records the scan */
+.status-card.busy { background: #eef4fb; border-color: #c9d9ee; border-left-color: #1e56c8; color: #1e3a8a; }
+.status-card.busy .st-title { color: #1e3a8a; } .status-card.busy .st-msg { color: #1e293b; }
+.status-card.busy .st-icon { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='none' stroke='%23fff' stroke-opacity='.35' stroke-width='3'/%3E%3Cpath d='M12 4a8 8 0 0 1 8 8' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"); animation: coaSpin 0.9s linear infinite; }
+@keyframes coaSpin { to { transform: rotate(360deg); } }
+body.coa-night .status-card.busy .st-title, body.coa-night .status-card.busy .st-msg { color: #bfdbfe; }
+.instant-btn:not(.on) { color: #94a3b8; }
 
 /* ---------- participant information ---------- */
 .pinfo { flex: 1 1 auto; }
@@ -569,7 +576,7 @@ body.coa-night .manual-result-meta, body.coa-night .manual-hint, body.coa-night 
    ==================================================== */
 @keyframes coaPulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 @keyframes coaFade { from { opacity: .4; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .status-card.pop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .status-card.pop, .status-card.busy .st-icon { animation: none; } }
 
 /* ====================================================
    MANUAL CHECK WINDOW (coordinator only)
