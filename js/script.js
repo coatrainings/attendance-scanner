@@ -198,7 +198,10 @@ function sendScanToBackend(scanData) {
         if (typeof data.title === "string") o.title = data.title;
         if (older) showScanResult(Object.assign({ kind: "success", msg: data.message, quiet: true }, o)); else playSuccess(data.message, o);
         refreshAttendanceCount();
-        if (coaRoster && data.person && data.person.id && !coaRoster.map[String(data.person.id)]) coaRosterRefresh_();   // e.g. a walk-in added on another device
+        if (coaRoster && data.person && data.person.id) {                    // a walk-in added on another device, or details corrected in the Masterlist: the list on this device is refreshed
+          const mine = coaRoster.map[String(data.person.id)];
+          if (!mine || (data.person.name && mine.n && mine.n !== data.person.name && !data.short)) coaRosterRefresh_();
+        }
       } else {
         const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true };
         if (older) showScanResult(Object.assign({ kind: "error", msg: data.message || "Scan not recorded", quiet: true }, o)); else playError(data.message || "ID Not Found or Cooldown Active", o);
