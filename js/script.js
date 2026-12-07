@@ -134,7 +134,8 @@ function coaSubmit_(decodedText, source) {
     id: scannedId,
     timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
     userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : ""), // Metadata for audit log
-    station: coaStation                                                   // the name of this scanner station (kept with a scan saved offline)
+    station: coaStation,                                                  // the name of this scanner station (kept with a scan saved offline)
+    mode: coaGate ? "break" : ""                                          // Breaks mode: Out / Back at the gate, not the log-in / log-out
   };
   scanData.seq = ++coaScanSeq;                                            // on this device only (not sent)
 
@@ -172,7 +173,8 @@ function buildPayload(item) {
     apiKey: API_KEY,
     userAgent: item.userAgent,
     timestamp: item.timestamp, // Server uses this as the real scan time
-    station: item.station || ""
+    station: item.station || "",
+    mode: item.mode || ""
   });
 }
 
@@ -189,8 +191,11 @@ function sendScanToBackend(scanData) {
     })
     .then(data => {
       const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
+      if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
       if (data.status === "success") {
-        const o = { person: data.person || { id: scanData.id }, late: data.late, recent: true, test: !!data.test };
+        const o = { person: data.person || { id: scanData.id }, late: data.late, recent: typeof data.recent === "string" ? data.recent : true, test: !!data.test };
+        if (data.kind === "warn" || data.kind === "info") o.kind = data.kind;
+        if (typeof data.title === "string") o.title = data.title;
         if (older) showScanResult(Object.assign({ kind: "success", msg: data.message, quiet: true }, o)); else playSuccess(data.message, o);
         refreshAttendanceCount();
         if (coaRoster && data.person && data.person.id && !coaRoster.map[String(data.person.id)]) coaRosterRefresh_();   // e.g. a walk-in added on another device
@@ -407,6 +412,7 @@ function coaApplySheet_(data, fromMemory) {
   COA_PROG = today && Array.isArray(data.program) ? data.program.filter(x => x && typeof x.s === "number" && typeof x.e === "number").slice(0, 40) : [];
   COA_EVAL = today && data.evalQr && typeof data.evalQr === "object" && /^https?:\/\//i.test(String(data.evalQr.url || "")) ? data.evalQr : null;
   COA_TEST = today && data.testMode === true;
+  coaBreaksSet_(today && data.breaks && typeof data.breaks === "object" ? data.breaks : null);
   coaExtrasTick_();
 }
 
@@ -626,6 +632,49 @@ function coaStationEdit_() {
   coaStation = String(v).replace(/[\r\n<>]+/g, " ").trim().slice(0, 40);
   try { if (coaStation) localStorage.setItem(COA_STATION_KEY, coaStation); else localStorage.removeItem(COA_STATION_KEY); } catch (e) { /* this session only */ }
   coaStationPaint_();
+}
+
+// ---- BREAKS (Out / Back at the gate): turned on for the training in the console; this device is switched to it with the Breaks button
+const COA_GATE_KEY = "coaGate";
+let coaGate = false, COA_BREAKS = null, coaBreaksTimer = null;
+try { coaGate = localStorage.getItem(COA_GATE_KEY) === "1"; } catch (e) { coaGate = false; }
+function coaBreaksSet_(b) {
+  COA_BREAKS = b && typeof b === "object" ? { limit: Number(b.limit) || 15, out: Array.isArray(b.out) ? b.out.slice(0, 60) : [] } : null;
+  if (!COA_BREAKS && coaGate) coaGateSet_(false, true);
+  coaGatePaint_();
+}
+function coaGateSet_(on, quiet) {
+  coaGate = !!on;
+  try { if (coaGate) localStorage.setItem(COA_GATE_KEY, "1"); else localStorage.removeItem(COA_GATE_KEY); } catch (e) { /* this session only */ }
+  coaGatePaint_();
+  if (!quiet) playSuccess(coaGate ? "Each scan now records going <b>OUT</b>, and the next scan of the same person records coming <b>BACK</b>. The log-in and log-out are not recorded in this mode." : "Back to the usual scanning (log-in and log-out).", { kind: "info", title: coaGate ? "Breaks Mode: Out / Back" : "Usual Scanning", keep: true });
+}
+function coaGatePaint_() {
+  const btn = coaEl("coa-gate"), bar = coaEl("coa-gatebar"), out = coaEl("coa-out");
+  const allowed = !!COA_BREAKS && !COA_PREVIEW;
+  if (btn) { btn.hidden = !allowed; btn.textContent = coaGate ? "Breaks: ON" : "Breaks"; btn.classList.toggle("set", coaGate); btn.setAttribute("aria-pressed", coaGate ? "true" : "false"); }
+  document.body.classList.toggle("coa-gate", allowed && coaGate);
+  COA_IDLE.title = allowed && coaGate ? "Ready: Out / Back" : "Ready to Scan";
+  const card = coaEl("scan-status"); if (card && card.classList.contains("idle")) coaEl("st-title").textContent = COA_IDLE.title;
+  if (bar) bar.hidden = !(allowed && coaGate);
+  clearInterval(coaBreaksTimer); coaBreaksTimer = null;
+  if (!out) return;
+  const list = allowed ? COA_BREAKS.out : [];
+  out.hidden = !(allowed && coaGate);
+  if (out.hidden) return;
+  const paint = () => {
+    const now = Date.now();
+    out.innerHTML = "";
+    const h = document.createElement("span"); h.className = "out-h"; h.textContent = "Out now (" + list.length + ")"; out.appendChild(h);
+    if (!list.length) { const n = document.createElement("span"); n.className = "out-none"; n.textContent = "Everyone is inside."; out.appendChild(n); return; }
+    list.slice().sort((a, b) => String(a.at).localeCompare(String(b.at))).forEach(p => {
+      const at = new Date(p.at), mins = Math.max(0, Math.floor((now - at.getTime()) / 60000));
+      const c = document.createElement("span"); c.className = "out-chip" + (mins > COA_BREAKS.limit ? " over" : "");
+      c.textContent = p.n + " \u2022 " + at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) + " \u2022 " + mins + " min";
+      out.appendChild(c);
+    });
+  };
+  paint(); coaBreaksTimer = setInterval(paint, 20000);
 }
 
 // ---- READ THE GREETING ALOUD (Customize Scanner: on / off), with the device's own voice
@@ -1189,6 +1238,7 @@ document.addEventListener("DOMContentLoaded", () => {
   coaRecentLoad_();
   coaStationPaint_();
   if (coaEl("coa-station")) coaEl("coa-station").onclick = coaStationEdit_;
+  if (coaEl("coa-gate")) coaEl("coa-gate").onclick = () => coaGateSet_(!coaGate);
   coaRosterLoad_();
   if (coaEl("coa-instant")) coaEl("coa-instant").onclick = coaInstantClick_;
   coaRosterRefresh_();
