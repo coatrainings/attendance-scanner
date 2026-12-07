@@ -741,3 +741,16 @@ body.fit5 .coa-prog { display: none; }
 body.fit6 .coa-test { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; padding: .25em .8em; }
 body.fit6 .st-msg small, body.fit6 .scan-foot { display: none; }
 body.fit6 .station-btn { display: none; }
+
+/* ---- Breaks (Out / Back at the gate) */
+.gate-btn[hidden] { display: none; }
+.gate-btn.set { border-style: solid; background: #7c2d12; border-color: #7c2d12; color: #fff; }
+.coa-gatebar { background: #fed7aa; color: #7c2d12; }
+body.coa-gate .status-card { outline: 3px solid #ea580c; outline-offset: -3px; }
+.coa-out { display: flex; flex-wrap: wrap; gap: .4em .5em; align-items: center; padding: .45em 1em; background: rgba(255,255,255,.92); border-bottom: 1px solid #fdba74; font-size: clamp(.8rem, .72rem + .3vw, 1rem); position: relative; z-index: 5; }
+.coa-out[hidden] { display: none; }
+.coa-out .out-h { font-weight: 800; color: #7c2d12; margin-right: .3em; }
+.coa-out .out-none { color: #64748b; }
+.coa-out .out-chip { background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; border-radius: 999px; padding: .15em .7em; font-weight: 600; white-space: nowrap; }
+.coa-out .out-chip.over { background: #fee2e2; border-color: #f87171; color: #991b1b; }
+body.coa-night .coa-out { background: rgba(17,24,39,.92); }
