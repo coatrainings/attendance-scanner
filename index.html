@@ -173,6 +173,11 @@
         <span>Light</span>
       </button>
     </div>
+    <!-- Camera mode: the latest scans under the camera (the handheld mode has its own, longer list) -->
+    <div class="cam-recent" id="cam-recent-box">
+      <div class="hh-recent-h">Recent scans</div>
+      <ol id="cam-recent" class="recent-list"></ol>
+    </div>
     <!-- Handheld scanner mode: the camera is off; the scanner gun types the code like a keyboard -->
     <div class="hh-view" id="hh-view" hidden>
       <div class="hh-ready" id="hh-ready">
@@ -200,11 +205,25 @@
 
 </main>
 
+<!-- My Attendance result (self-service) -->
+<div id="coa-me" class="me-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="me-name">
+  <div class="me-card">
+    <div class="me-h"><div><div class="me-k">My Attendance</div><div class="me-name" id="me-name"></div><div class="me-sub" id="me-sub"></div></div><button type="button" class="me-x" id="me-x" aria-label="Close">&times;</button></div>
+    <div id="me-body"></div>
+    <div class="me-foot" id="me-foot"></div>
+  </div>
+</div>
+
 <!-- ==================== MANUAL CHECK (coordinator only) ==================== -->
 <footer class="coa-foot">
   <button id="manual-open-btn" type="button" class="manual-btn">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="currentColor"/><path d="M8 11h8M8 14.5h8M8 18h5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>
     <span>Manual Check</span>
+  </button>
+  <!-- My Attendance: a participant scans their own QR code to see their logs (nothing is recorded) -->
+  <button id="coa-me-btn" type="button" class="manual-btn me-btn" hidden>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" fill="currentColor"/></svg>
+    <span>My Attendance</span>
   </button>
   <!-- the last scans on this device (today) -->
   <div class="recent-strip" id="recent-strip" aria-label="Recent scans" hidden>
