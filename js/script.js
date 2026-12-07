@@ -1397,7 +1397,7 @@ function applyScannerTheme(t) {
 const COA_PV_LOGOS = { office: "", agency: "" };
 const COA_PV_ORIGIN = /^https:\/\/([\w-]+\.)*(googleusercontent\.com|script\.google\.com)$/;
 function coaPreviewState_(state) {
-  const sample = { id: "14", name: "Juan Dela Cruz", office: "COA Regional Office No. II" };
+  const sample = { id: "14", name: "Juan Dela Cruz", office: coaPreviewPerson_ === null ? "COA Regional Office No. II" : coaPreviewPerson_ };
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   if (state === "idle") { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaSetPerson_(null); return; }
   const greet = coaPreviewGreeting_ || "Welcome, <strong>Juan Dela Cruz</strong>!";
@@ -1406,7 +1406,7 @@ function coaPreviewState_(state) {
   else coaSetStatus_("success", "Attendance Recorded", greet);
   if (state !== "error") coaSetPerson_(sample, new Date()); else coaSetPerson_(null);
 }
-let coaPreviewGreeting_ = "", coaPreviewLateNote_ = "";
+let coaPreviewGreeting_ = "", coaPreviewLateNote_ = "", coaPreviewPerson_ = null;   // the line under the name, as the console sends it
 function coaPreviewStart_() {
   updateClockAndDate(); setInterval(updateClockAndDate, 1000);
   ["coa-station", "manual-open-btn", "coa-fs-btn"].forEach(id => { const el = coaEl(id); if (el) el.disabled = true; });
@@ -1436,6 +1436,7 @@ function coaPreviewStart_() {
     if (typeof d.schedule === "string") COA_IDLE.msg = "Show the QR code to the camera." + (d.schedule ? "<br><small>" + d.schedule.replace(/[<>&]/g, "") + "</small>" : "");
     coaPreviewGreeting_ = typeof d.greeting === "string" ? coaSafeHtml_(d.greeting) : "";
     coaPreviewLateNote_ = typeof d.lateNote === "string" ? coaStrip_(d.lateNote).slice(0, 120) : "";
+    coaPreviewPerson_ = typeof d.person === "string" ? coaStrip_(d.person).slice(0, 160) : null;
     coaPreviewState_(d.state || "success");
     const mode = d.mode === "handheld" ? "handheld" : "camera";
     document.body.classList.toggle("coa-handheld", mode === "handheld");
