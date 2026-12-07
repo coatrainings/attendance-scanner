@@ -138,6 +138,14 @@ function coaSubmit_(decodedText, source) {
     mode: coaGate ? "break" : ""                                          // Breaks mode: Out / Back at the gate, not the log-in / log-out
   };
   scanData.seq = ++coaScanSeq;                                            // on this device only (not sent)
+  if (coaLookup) {                                                        // My Attendance: this scan only shows the participant's record
+    coaLookupSet_(false);
+    if (!navigator.onLine || COA_PREVIEW) { playError("No internet right now, so your attendance cannot be looked up. Please try again later or ask the coordinator.", { title: "My Attendance" }); return; }
+    scanData.mode = "lookup";
+    coaSetStatus_("busy", "Looking up\u2026", "");
+    sendScanToBackend(scanData);
+    return;
+  }
 
   if (navigator.onLine) {
     const hit = COA_PREVIEW ? null : coaRosterFind_(scannedId);
@@ -190,6 +198,11 @@ function sendScanToBackend(scanData) {
       return response.json();
     })
     .then(data => {
+      if (scanData.mode === "lookup") {                                    // My Attendance: shown, never recorded
+        if (data.status === "success" && data.lookup) { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaLookupShow_(data); }
+        else playError(data.message || "Your attendance could not be looked up.", { title: "My Attendance" });
+        return;
+      }
       const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
       if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
       if (data.status === "success") {
@@ -208,6 +221,7 @@ function sendScanToBackend(scanData) {
       }
     })
     .catch(err => {
+      if (scanData.mode === "lookup") { playError("Your attendance could not be looked up (no connection). Please try again.", { title: "My Attendance" }); return; }
       console.warn("Network request failed. Saving scan to offline queue.", err);
       if (COA_TEST) coaTestOffline_(scanData); else saveToOfflineQueue(scanData);
     });
@@ -549,7 +563,13 @@ function coaRecentItem_(e, withNote) {                                         /
   return li;
 }
 function coaRecentRender_() {
-  const chips = coaEl("recent-chips"), strip = coaEl("recent-strip"), list = coaEl("hh-recent");
+  const chips = coaEl("recent-chips"), strip = coaEl("recent-strip"), list = coaEl("hh-recent"), cam = coaEl("cam-recent");
+  document.body.classList.toggle("coa-has-camrecent", !!cam);
+  if (cam) {
+    cam.innerHTML = "";
+    if (!coaRecent.length) { const li = document.createElement("li"); li.className = "r-empty"; li.textContent = "No scans yet today."; cam.appendChild(li); }
+    coaRecent.slice(0, 6).forEach(e => cam.appendChild(coaRecentItem_(e, true)));
+  }
   if (chips) { chips.innerHTML = ""; coaRecent.slice(0, 5).forEach(e => chips.appendChild(coaRecentItem_(e, false))); }
   if (strip) strip.hidden = !coaRecent.length;
   if (list) {
@@ -678,6 +698,41 @@ function coaGatePaint_() {
     });
   };
   paint(); coaBreaksTimer = setInterval(paint, 20000);
+}
+
+// ---- MY ATTENDANCE (self-service): press the button, then scan your own QR code; nothing is recorded
+let coaLookup = false, coaLookupTimer = null, coaLookupClose = null, COA_SELF = false;
+function coaLookupSet_(on) {
+  coaLookup = !!on; clearTimeout(coaLookupTimer);
+  const b = coaEl("coa-me-btn"); if (b) { b.classList.toggle("on", coaLookup); const sp = b.querySelector("span"); if (sp) sp.textContent = coaLookup ? "Scan your QR code\u2026" : "My Attendance"; }
+  if (coaLookup) {
+    playSuccess("Scan <b>your own QR code</b> now to see your attendance. Nothing is recorded.", { kind: "info", title: "My Attendance", keep: true });
+    coaLookupTimer = setTimeout(() => { coaLookupSet_(false); coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); }, 30000);
+  }
+}
+function coaLookupShow_(d) {
+  const box = coaEl("coa-me"), body = coaEl("me-body"); if (!box || !body) return;
+  coaEl("me-name").textContent = d.person && d.person.name || "";
+  coaEl("me-sub").textContent = [d.person && d.person.office, d.person && d.person.id ? "Participant No. " + d.person.id : ""].filter(Boolean).join(" \u2022 ");
+  body.innerHTML = "";
+  if (!d.days || !d.days.length) { const p = document.createElement("p"); p.className = "me-note"; p.style.padding = "10px 0"; p.textContent = "The training has not started yet."; body.appendChild(p); }
+  (d.days || []).forEach(x => {
+    const row = document.createElement("div"); row.className = "me-day";
+    const a = document.createElement("div"); a.className = "d"; a.textContent = x.day; const sm = document.createElement("small"); sm.textContent = x.nice + (x.today ? " (today)" : ""); a.appendChild(sm);
+    const b = document.createElement("div");
+    const st = document.createElement("span"); st.className = "me-st" + (x.ok ? " ok" : /^No /.test(x.status) && !x.today ? " none" : ""); st.textContent = x.status; b.appendChild(st);
+    const tm = document.createElement("div"); tm.className = "me-times"; tm.textContent = x.times && x.times.length ? "Logs: " + x.times.join(" \u00b7 ") : "No logs"; b.appendChild(tm);
+    (x.notes || []).forEach(n => { const nn = document.createElement("div"); nn.className = "me-note"; nn.textContent = n; b.appendChild(nn); });
+    row.append(a, b); body.appendChild(row);
+  });
+  coaEl("me-foot").textContent = (d.totalDays ? "Complete: " + d.complete + " of " + d.days.length + " day" + (d.days.length === 1 ? "" : "s") + " so far (" + d.totalDays + " training day" + (d.totalDays === 1 ? "" : "s") + "). " : "") + "Something wrong? Please see the coordinator. This window closes by itself.";
+  box.hidden = false;
+  clearTimeout(coaLookupClose); coaLookupClose = setTimeout(() => { box.hidden = true; }, 20000);
+}
+function coaSelfSet_(on) {                                                 // the button shows only when the console allows it
+  COA_SELF = !!on && !COA_PREVIEW;
+  const b = coaEl("coa-me-btn"); if (b) b.hidden = !COA_SELF;
+  if (!COA_SELF && coaLookup) coaLookupSet_(false);
 }
 
 // ---- READ THE GREETING ALOUD (Customize Scanner: on / off), with the device's own voice
@@ -1242,6 +1297,9 @@ document.addEventListener("DOMContentLoaded", () => {
   coaStationPaint_();
   if (coaEl("coa-station")) coaEl("coa-station").onclick = coaStationEdit_;
   if (coaEl("coa-gate")) coaEl("coa-gate").onclick = () => coaGateSet_(!coaGate);
+  if (coaEl("coa-me-btn")) coaEl("coa-me-btn").onclick = () => coaLookupSet_(!coaLookup);
+  if (coaEl("me-x")) coaEl("me-x").onclick = () => { coaEl("coa-me").hidden = true; };
+  if (coaEl("coa-me")) coaEl("coa-me").onclick = e => { if (e.target === coaEl("coa-me")) coaEl("coa-me").hidden = true; };
   coaRosterLoad_();
   if (coaEl("coa-instant")) coaEl("coa-instant").onclick = coaInstantClick_;
   coaRosterRefresh_();
@@ -1422,6 +1480,7 @@ function applyScannerTheme(t) {
     document.body.classList.toggle("coa-no-prog", ok && t.showProgram === "off");             // Now and Next turned off
     document.body.classList.toggle("coa-no-absent", ok && t.showAbsent === "off");
     document.body.classList.toggle("coa-no-office", ok && t.showOffice === "off");
+    coaSelfSet_(ok && t.selfLookup !== "off");
     COA_RESULT_MS = ok && [3, 5, 10].indexOf(t.resultSeconds) >= 0 ? t.resultSeconds * 1000 : 5000;
     coaAnnounce_(ok ? t.announce : "");
     if (!ok) { coaStyle_("coa-theme", ""); const l = document.getElementById("coa-theme-font"); if (l) l.remove(); return; }
