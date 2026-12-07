@@ -1,322 +1,51 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Seminar Attendance Scanner</title>
-
-  <!-- Bootstrap (used by the Manual Check window) -->
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-
-  <!-- Fonts: Merriweather (title) and Inter (text). Other fonts chosen on the Coordinator Console load by themselves. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:wght@700;900&display=swap" rel="stylesheet">
-
-  <!-- The look of the page -->
-  <link rel="stylesheet" href="css/style.css">
-
-  <!-- QR code reader -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
-  <link rel="icon" type="image/png" href="assets/icons/favicon.png">
-  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Trainings</title>
+<!-- MY/INDEX.HTML (coatrainings.github.io/my/): the short address of My Trainings.
+     It shows My Trainings inside this page and keeps the sign-in here, on this site, until the end of the day, so going to a
+     console and back, or closing the tab and opening this address again, does not ask for a new one-time PIN that day.
+     Signing out on My Trainings clears it here too.
+     MY_TRAININGS = the My Trainings web app link (the engine's web app, ending in /exec). -->
+<style>
+  html, body { margin:0; height:100%; background:#f3f5f8; }
+  iframe { position:fixed; inset:0; width:100%; height:100%; border:0; display:block; }
+  .box { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; font-family:Arial, Helvetica, sans-serif; color:#64748b; font-size:14px; text-align:center; padding:20px; }
+  .box a { color:#0f766e; font-weight:700; }
+</style>
 </head>
-
 <body>
-
-<!-- ==================== HEADER: logos and the training title ==================== -->
-<header class="coa-hdr">
-  <div class="hdr-photo" aria-hidden="true"></div>
-  <svg class="hdr-shape" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
-    <path class="hdr-fill" d="M0 0H800C752 34 742 96 690 120H0Z"/>
-    <path class="hdr-gold" d="M800 0C752 34 742 96 690 120H712C764 96 774 34 822 0Z"/>
-    <path class="hdr-gold-soft" d="M0 120C110 114 220 113 320 117C220 117.5 110 118.5 0 120Z"/>
-  </svg>
-  <div class="hdr-inner">
-    <div class="logo-slot" id="slot-office" hidden>
-      <img id="logo-office" class="side-logo" alt="Office logo" hidden>
-      <span class="hdr-div"></span>
-    </div>
-    <div class="hdr-text">
-      <h1 id="event-title">Loading the training...</h1>
-      <div class="hdr-sub">Commission on Audit <span class="hdr-dot">&bull;</span> Professional Development Office</div>
-    </div>
-    <div class="logo-slot right" id="slot-agency" hidden>
-      <img id="logo-agency" class="side-logo" alt="Agency logo" hidden>
-    </div>
-  </div>
-</header>
-
-<!-- ==================== CLOCK BAR ==================== -->
-<section class="coa-bar">
-  <div class="bar-item bar-clock">
-    <svg class="ico ico-solid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M12 6v6.4l4 2.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span id="digital-clock">--:--:--</span>
-  </div>
-  <span class="bar-sep" aria-hidden="true"></span>
-  <div class="bar-item bar-date">
-    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 13h2v2H7zM11 13h2v2h-2zM15 13h2v2h-2zM7 16.5h2v2H7zM11 16.5h2v2h-2z" fill="currentColor"/></svg>
-    <span id="digital-date">Loading the date...</span>
-  </div>
-  <div class="bar-right">
-    <button id="coa-instant" type="button" class="bar-btn instant-btn" aria-pressed="false" aria-label="Instant names" title="Instant names">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z" fill="currentColor"/></svg>
-    </button>
-    <button id="coa-station" type="button" class="station-btn" title="The name of this scanner station, saved with each scan">Set station</button>
-    <button id="coa-fs-btn" type="button" class="bar-btn" title="Full screen" aria-label="Full screen">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
-    <span id="coa-night-slot"></span>
-    <span id="queue-status-badge" class="net-pill online"><i></i><span>Online</span></span>
-  </div>
-</section>
-
-<!-- Test mode (turned on from Customize Scanner): scans are checked but not recorded -->
-<div id="coa-test" class="coa-test" role="status" hidden>TEST MODE &mdash; scans are checked but <b>not recorded</b>. Turn it off in the console before the participants arrive.</div>
-
-<!-- Today's announcement (set on Customize Scanner) -->
-<div id="coa-announce" class="coa-announce" role="note" hidden>
-  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h2l5 4V5L6 9H4a1 1 0 0 0-1 1z" fill="currentColor"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-  <span id="coa-announce-text"></span>
-</div>
-
-<!-- Now and Next: today's sessions from the Course Agenda (Customize Scanner) -->
-<div id="coa-prog" class="coa-prog" hidden>
-  <div id="pg-now" class="pg-item now" hidden><span class="pg-l">Now</span><div class="pg-body"><div class="pg-t"></div><div class="pg-sub"><span class="pg-time"></span><span class="pg-rp"></span></div></div></div>
-  <div id="pg-next" class="pg-item next" hidden><span class="pg-l">Next</span><div class="pg-body"><div class="pg-t"></div><div class="pg-sub"><span class="pg-time"></span><span class="pg-rp"></span></div></div></div>
-</div>
-
-<!-- ==================== MAIN: result on the left, camera on the right ==================== -->
-<main class="coa-main">
-
-  <section class="col-left">
-    <!-- What happened with the last scan -->
-    <div id="scan-status" class="status-card idle" role="status" aria-live="polite">
-      <div class="st-icon" aria-hidden="true"></div>
-      <span class="st-sep" aria-hidden="true"></span>
-      <div class="st-text">
-        <div id="st-title" class="st-title">Ready to Scan</div>
-        <div id="st-msg" class="st-msg">Show the QR code to the camera.</div>
-      </div>
-    </div>
-
-    <!-- The participant who just scanned, and today's numbers -->
-    <div class="panel pinfo waiting">
-      <div class="panel-h">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.5" fill="currentColor"/><path d="M3.5 21c0-4.4 3.8-7.5 8.5-7.5s8.5 3.1 8.5 7.5z" fill="currentColor"/></svg>
-        <span>Participant Information</span>
-      </div>
-      <div class="panel-b">
-        <!-- The evaluation QR, on the last day of the training (Customize Scanner) -->
-        <div id="coa-eval" class="coa-eval" hidden>
-      <img id="ev-img" alt="QR code of the evaluation survey" width="150" height="150">
-      <div class="ev-text">
-        <div class="ev-h">Please answer the evaluation</div>
-        <div class="ev-m">Scan this QR code with your phone&rsquo;s camera. It takes only a few minutes. Thank you!</div>
-        <div id="ev-url" class="ev-url"></div>
-      </div>
-    </div>
-        <div class="pi-top">
-          <div class="pi-who">
-            <div id="pi-name" class="pi-name waiting">Waiting for a scan</div>
-            <div id="pi-office" class="pi-office">The participant&rsquo;s name and office appear here.</div>
-          </div>
-        </div>
-        <div class="pi-when">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 13h2v2H7zM11 13h2v2h-2zM15 13h2v2h-2zM7 16.5h2v2H7zM11 16.5h2v2h-2z" fill="currentColor"/></svg>
-          <div>
-            <div class="pi-lbl">Date &amp; Time</div>
-            <div id="pi-time" class="pi-val">&mdash;</div>
-          </div>
-        </div>
-        <div class="stats">
-          <div class="stat reg">
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="18" rx="2.5" fill="currentColor"/><rect x="8.5" y="2" width="7" height="4" rx="1.2" fill="currentColor" stroke="#fff" stroke-width="1.2"/><path d="M8 13.5l2.6 2.6L16 10.7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <div><div class="stat-lbl">Registered</div><div id="counter-total" class="stat-num">&ndash;</div></div>
-          </div>
-          <div class="stat pre">
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="currentColor"/><path d="M7 12.4l3.2 3.2L17 8.8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <div><div class="stat-lbl">Present</div><div id="counter-present" class="stat-num">&ndash;</div></div>
-          </div>
-          <div class="stat abs">
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
-            <div><div class="stat-lbl">Absent</div><div id="counter-absent" class="stat-num">&ndash;</div></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- The camera -->
-  <section class="col-right panel scan-panel">
-    <div class="panel-h">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-      <span>QR Scanner</span>
-      <div class="mode-sw" role="group" aria-label="Scanning method">
-        <button type="button" data-m="camera" class="on">Camera</button><button type="button" data-m="handheld">Handheld</button>
-      </div>
-      <span id="cam-status" class="cam-status starting"><i></i><span>Starting the camera...</span></span>
-    </div>
-    <div class="scan-view">
-      <div id="reader"></div>
-      <div class="scan-frame" aria-hidden="true">
-        <i class="cn tl"></i><i class="cn tr"></i><i class="cn bl"></i><i class="cn br"></i>
-      </div>
-      <div id="cam-msg" class="cam-msg" hidden></div>
-      <button id="cam-torch" type="button" class="cam-torch" title="Flashlight" aria-label="Flashlight" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z" fill="currentColor"/><circle cx="12" cy="14" r="1.4" fill="#0b1220"/></svg>
-        <span>Light</span>
-      </button>
-    </div>
-    <!-- Handheld scanner mode: the camera is off; the scanner gun types the code like a keyboard -->
-    <div class="hh-view" id="hh-view" hidden>
-      <div class="hh-ready" id="hh-ready">
-        <svg class="hh-ico" viewBox="0 0 64 64" aria-hidden="true">
-          <path d="M8 14h30a6 6 0 0 1 6 6v6a6 6 0 0 1-6 6H30l-6 20a4 4 0 0 1-3.8 3H14a3 3 0 0 1-2.9-3.8L16 32H8a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="currentColor"/>
-          <path d="M48 16l10-4M48 23h12M48 30l10 4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-        </svg>
-        <div>
-          <div class="hh-title" id="hh-title">Ready</div>
-          <div class="hh-msg" id="hh-msg">Scan the participant&rsquo;s QR code with the handheld scanner.</div>
-          <div class="hh-last" id="hh-last"></div>
-        </div>
-      </div>
-      <div class="hh-recent">
-        <div class="hh-recent-h">Recent scans</div>
-        <ol id="hh-recent" class="recent-list"></ol>
-      </div>
-    </div>
-    <div class="scan-foot">
-      <svg class="ico ico-solid" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M12 10.5v6.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="7.2" r="1.5" fill="#fff"/></svg>
-      <span id="scan-hint">Position the participant&rsquo;s QR code within the frame.</span>
-      <select id="cam-select" class="cam-select" title="Choose the camera" hidden></select>
-    </div>
-  </section>
-
-</main>
-
-<!-- ==================== MANUAL CHECK (coordinator only) ==================== -->
-<footer class="coa-foot">
-  <button id="manual-open-btn" type="button" class="manual-btn">
-    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="currentColor"/><path d="M8 11h8M8 14.5h8M8 18h5" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <span>Manual Check</span>
-  </button>
-  <!-- the last scans on this device (today) -->
-  <div class="recent-strip" id="recent-strip" aria-label="Recent scans" hidden>
-    <span class="recent-lbl">Recent</span>
-    <ol id="recent-chips" class="recent-chips"></ol>
-  </div>
-</footer>
-
-<!-- the waves at the bottom of the screen -->
-<svg class="coa-wave" viewBox="0 0 1440 90" preserveAspectRatio="none" aria-hidden="true">
-  <path class="wave-gold" d="M0 70C300 30 520 22 820 40C1050 54 1250 46 1440 18V90H0Z"/>
-  <path class="wave-navy" d="M0 84C330 52 560 50 860 64C1080 74 1270 66 1440 44V90H0Z"/>
-</svg>
-
-<!-- Manual Check window -->
-<div id="manual-overlay" class="manual-overlay" hidden>
-  <div class="manual-modal" role="dialog" aria-modal="true" aria-labelledby="manual-title">
-    <button type="button" id="manual-close" class="manual-close" aria-label="Close">&times;</button>
-    <h5 id="manual-title">Manual Check-in</h5>
-
-    <!-- Step 1: Security code -->
-    <div id="manual-step-pin">
-      <p class="text-muted small mb-2">Enter the coordinator security code to continue.</p>
-      <details class="text-muted small mb-2"><summary>Forgot the code?</summary>It is the same code as the Coordinator Console. A coordinator can set a new one there without the old code: sign in through My Trainings, open this training, then Sign-in &amp; Access &gt; Security code.</details>
-      <input type="password" id="manual-pin" class="form-control form-control-lg" placeholder="Security code" autocomplete="off">
-      <div id="manual-pin-error" class="manual-error" role="alert"></div>
-      <button type="button" id="manual-unlock" class="btn btn-primary w-100">Unlock</button>
-    </div>
-
-    <!-- Step 2: Search participant -->
-    <div id="manual-step-search" hidden>
-      <input type="text" id="manual-search" class="form-control form-control-lg" placeholder="Search name, number or office..." autocomplete="off">
-      <div id="manual-results" class="manual-results"></div>
-      <div class="d-flex gap-2 mt-3">
-        <button type="button" id="manual-walkin-btn" class="btn btn-sm btn-outline-primary flex-fill">+ Walk-in participant</button>
-        <button type="button" id="manual-void-btn" class="btn btn-sm btn-outline-danger flex-fill">Void a wrong scan</button>
-      </div>
-      <button type="button" id="manual-status-btn" class="btn btn-sm btn-outline-secondary w-100 mt-2">Check a participant's logs today</button>
-      <button type="button" id="manual-mode-back" class="btn btn-sm btn-link w-100 mt-1" hidden>&larr; Back to check-in</button>
-    </div>
-
-    <!-- Walk-in: a participant who is not in the Masterlist -->
-    <div id="manual-step-walkin" hidden>
-      <p class="text-muted small mb-2">Add a participant who is not in the Masterlist. They are added with the next number and checked in now. Write everything in full, no abbreviations.</p>
-      <div class="row g-2">
-        <div class="col-12"><input type="text" id="wi-surname" class="form-control" placeholder="Surname *" autocomplete="off"></div>
-        <div class="col-12"><input type="text" id="wi-first" class="form-control" placeholder="First name *" autocomplete="off"></div>
-        <div class="col-6"><input type="text" id="wi-mi" class="form-control" placeholder="Middle initial" maxlength="3" autocomplete="off"></div>
-        <div class="col-6"><input type="text" id="wi-suffix" class="form-control" placeholder="Suffix (Jr., III)" maxlength="10" autocomplete="off"></div>
-        <div class="col-12">
-          <select id="wi-sex" class="form-select">
-            <option value="">Sex *</option>
-            <option value="Male">Male</option>
-            <option value="Female">Female</option>
-          </select>
-        </div>
-        <div class="col-12"><input type="text" id="wi-position" class="form-control" placeholder="Position / designation *" autocomplete="off"></div>
-        <div class="col-12"><input type="text" id="wi-office" class="form-control" placeholder="Office / agency *" autocomplete="off"></div>
-        <div class="col-6"><input type="text" id="wi-rank" class="form-control" placeholder="Rank (uniformed only)" maxlength="30" autocomplete="off"></div>
-        <div class="col-6"><input type="text" id="wi-service" class="form-control" placeholder="Service, e.g. PNP" maxlength="30" autocomplete="off"></div>
-        <div class="col-12"><input type="email" id="wi-email" class="form-control" placeholder="Email *" autocomplete="off"></div>
-      </div>
-      <div id="wi-error" class="manual-error" role="alert"></div>
-      <div class="d-flex gap-2 mt-3">
-        <button type="button" id="wi-back" class="btn btn-outline-secondary flex-fill">Back</button>
-        <button type="button" id="wi-save" class="btn btn-success flex-fill">Add &amp; check in</button>
-      </div>
-    </div>
-
-    <!-- Void: choose which scan to cancel -->
-    <div id="manual-step-voidlist" hidden>
-      <div id="void-name" class="manual-confirm-name"></div>
-      <p class="text-muted small mb-2">Choose the wrong scan to void.</p>
-      <div id="void-scans" class="manual-results"></div>
-      <button type="button" id="void-list-back" class="btn btn-outline-secondary w-100 mt-2">Back</button>
-    </div>
-
-    <!-- Logs of today: what the participant has already logged -->
-    <div id="manual-step-status" hidden>
-      <div id="status-name" class="manual-confirm-name"></div>
-      <div id="status-date" class="manual-result-meta mb-2"></div>
-      <div id="status-rows" class="manual-results"></div>
-      <button type="button" id="status-back" class="btn btn-outline-secondary w-100 mt-2">Check another participant</button>
-    </div>
-
-    <!-- Void: confirm -->
-    <div id="manual-step-voidconfirm" hidden>
-      <p class="text-muted small mb-2">Void this scan? It stays in the log (struck through) but no longer counts.</p>
-      <div id="void-confirm-name" class="manual-confirm-name"></div>
-      <div id="void-confirm-meta" class="manual-result-meta"></div>
-      <input type="text" id="void-reason" class="form-control mt-3" placeholder="Reason (optional), e.g. scanned the wrong QR code" maxlength="200" autocomplete="off">
-      <div id="void-error" class="manual-error" role="alert"></div>
-      <div class="d-flex gap-2 mt-3">
-        <button type="button" id="void-back" class="btn btn-outline-secondary flex-fill">Back</button>
-        <button type="button" id="void-confirm" class="btn btn-danger flex-fill">Void scan</button>
-      </div>
-    </div>
-
-    <!-- Step 3: Confirm -->
-    <div id="manual-step-confirm" hidden>
-      <p class="text-muted small mb-2">Check in this participant?</p>
-      <div id="manual-confirm-name" class="manual-confirm-name"></div>
-      <div id="manual-confirm-meta" class="manual-result-meta"></div>
-      <div class="d-flex gap-2 mt-4">
-        <button type="button" id="manual-back" class="btn btn-outline-secondary flex-fill">Back</button>
-        <button type="button" id="manual-confirm" class="btn btn-success flex-fill">Confirm</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Sounds -->
-<audio id="scan-sound" src="assets/sounds/barcode_sound_effect_1.mp3" preload="auto"></audio>
-<audio id="error-sound" src="assets/sounds/errorsound.wav" preload="auto"></audio>
-
-<!-- Everything the page does (scanning, the clock, the look chosen on the Coordinator Console) -->
-<script src="js/script.js"></script>
-
+<div class="box" id="m">Opening My Trainings...</div>
+<script>
+  var MY_TRAININGS = "https://script.google.com/macros/s/AKfycbzJByT0ttJzjK8hHv5CpuaM3G8HZodV7NE7M4v4NgwbC8zzO8-mgF-mKp6U-nFss333Iw/exec";
+  var KEY = "coaMyTrainingsSignIn", DAYS = 1;
+  var ok = /^https:\/\/script\.google\.com\//.test(MY_TRAININGS);
+  function kept() { try { var k = JSON.parse(localStorage.getItem(KEY) || "null"); return k && /^[a-f0-9]{40,}$/.test(k.t) && Date.now() - k.at < DAYS * 86400000 ? k.t : ""; } catch (e) { return ""; } }
+  if (!ok) {
+    document.getElementById("m").textContent = "This page is not set up yet: the My Trainings link has to be pasted into it (my/index.html).";
+  } else {
+    // a link that carries its own sign-in (#s=...) is used as it is; other links of My Trainings (#signin=...) pass through
+    var h = /(?:^|[#&])s=([a-f0-9]{40,})/.exec(location.hash), tok = h ? h[1] : kept();
+    var pass = !h && /(?:^|[#&])signin=/.test(location.hash) ? location.hash : "";
+    if (location.hash) { try { history.replaceState(null, "", location.pathname); } catch (e) { /* stays in the address */ } }
+    var f = document.createElement("iframe");
+    f.title = "My Trainings";
+    f.src = MY_TRAININGS + (pass || (tok ? "#s=" + tok : ""));
+    document.body.appendChild(f);
+    f.onload = function () { document.getElementById("m").style.display = "none"; };
+    // My Trainings tells this page when someone signs in or out
+    window.addEventListener("message", function (e) {
+      var d = e.data || {};
+      if (!/^https:\/\/([a-z0-9-]+\.)*(googleusercontent|google)\.com$/.test(e.origin) || !d.coaMyTrainings) return;
+      try {
+        if (d.coaMyTrainings === "save" && /^[a-f0-9]{40,}$/.test(d.token || "")) { if (d.token !== kept()) localStorage.setItem(KEY, JSON.stringify({ t: d.token, at: Date.now() })); }
+        if (d.coaMyTrainings === "out") localStorage.removeItem(KEY);
+      } catch (x) { /* private browsing: not kept */ }
+    });
+  }
+</script>
+<noscript><div class="box"><a href="https://script.google.com/macros/s/AKfycbzJByT0ttJzjK8hHv5CpuaM3G8HZodV7NE7M4v4NgwbC8zzO8-mgF-mKp6U-nFss333Iw/exec">Open My Trainings</a></div></noscript>
 </body>
 </html>
