@@ -1,0 +1,17 @@
+{
+  "id": "/my/",
+  "name": "My Trainings",
+  "short_name": "My Trainings",
+  "description": "COA Professional Development Office: your trainings, calendar and consoles.",
+  "start_url": "/my/",
+  "scope": "/my/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0f766e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
