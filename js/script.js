@@ -1330,7 +1330,7 @@ function coaCamStatus_(cls, text) {
 function coaCamMessage_(html, retry) {
   const box = coaEl("cam-msg"); if (!box) return;
   if (!html) { box.hidden = true; box.innerHTML = ""; return; }
-  box.innerHTML = "<div>" + html + "</div>" + (retry ? '<button type="button">Try again</button>' : "");
+  box.innerHTML = "<div>" + html + "</div>" + (retry ? '<button type="button">Try Again</button>' : "");
   box.hidden = false;
   const b = box.querySelector("button"); if (b) b.onclick = () => startCamera();
 }
