@@ -494,3 +494,7 @@ button.manual-result:hover { background: rgba(var(--coa-accent-rgb), .08); borde
   .status-card, .chip, .panel, .recent-list li, .cm-tile { border: 2px solid CanvasText; }
   .st-icon, .r-ic { border: 2px solid CanvasText; }
 }
+
+/* ---- Phase 3: training package panel ---- */
+.pkg-info { font-size: .92rem; display: grid; gap: .2rem; margin-bottom: .75rem; padding: .6rem .75rem; border: 1px solid var(--line, #d0d7de); border-radius: .5rem; }
+.si-a { display: flex; gap: .4rem; flex-wrap: wrap; }

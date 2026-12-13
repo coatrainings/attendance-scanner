@@ -12,7 +12,7 @@
 // scanner never replaces a working one.
 // When any file of the scanner changes, raise the version below so devices take the new list.
 // ====================================================
-const COA_CACHE = "coa-scanner-v5";
+const COA_CACHE = "coa-scanner-v6";
 const COA_PAGE_TIMEOUT_MS = 4000;
 
 // REQUIRED: without these the scanner cannot start offline
@@ -22,7 +22,11 @@ const COA_REQUIRED = [
   "css/style.css",
   "js/config.js",
   "js/feedback.js",
+  "js/db.js",
   "js/script.js",
+  "js/local.js",
+  "js/sync.js",
+  "js/recovery.js",
   "js/ui.js",
   "manifest.webmanifest",
   "vendor/html5-qrcode.min.js",

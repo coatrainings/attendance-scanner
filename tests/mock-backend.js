@@ -3,7 +3,8 @@
 const PEOPLE = {
   "14": { c: "K7Q2", name: "Juan Dela Cruz", office: "Sample Regional Office" },
   "15": { c: "AB12", name: "Maria Santos", office: "Sample Provincial Office" },
-  "16": { c: "ZX90", name: "Pedro Reyes", office: "Sample City Office" }
+  "16": { c: "ZX90", name: "Pedro Reyes", office: "Sample City Office" },
+  "17": { c: "QW34", name: "Ana Lim", office: "Sample District Office" }
 };
 const PIN = "1234";
 function makeBackend() {

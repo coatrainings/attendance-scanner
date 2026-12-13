@@ -305,14 +305,20 @@
       <input type="password" id="manual-pin" class="form-control form-control-lg" autocomplete="off" aria-describedby="manual-pin-error">
       <div id="manual-pin-error" class="manual-error" role="alert"></div>
       <button type="button" id="manual-unlock" class="btn btn-primary w-100">Unlock</button>
-      <button type="button" id="pin-export-link" class="btn btn-link btn-sm w-100 mt-2" hidden>Save Unsent Scans to a File Without Unlocking</button>
+      <p class="text-muted small mt-2 mb-0">Unsent scans stay in this device&rsquo;s storage until they are sent. Saving them to a file needs this code, or the training package&rsquo;s passphrase when there is no internet.</p>
     </div>
 
-    <!-- No internet: the code cannot be checked, but unsent scans can still be saved to a file -->
+    <!-- No internet: the code cannot be checked; the training package's passphrase can unlock the package and the export -->
     <div id="manual-step-offline" hidden>
-      <div class="cm-note warn"><svg class="ico" aria-hidden="true"><use href="#i-wifi-off"/></svg><div><b>No internet connection.</b> The security code is checked by the server, so the coordinator tools cannot be unlocked now.</div></div>
+      <div class="cm-note warn"><svg class="ico" aria-hidden="true"><use href="#i-wifi-off"/></svg><div><b>No internet connection.</b> The security code is checked by the server, so the full coordinator tools cannot be unlocked now. The unsent scans are safe in this device&rsquo;s storage.</div></div>
       <div id="offline-counts" class="cm-counts"></div>
-      <button type="button" id="offline-export-json" class="btn btn-outline-primary w-100 mb-2">Save Unsent Scans to a Backup File</button>
+      <div id="offline-pass-box" hidden>
+        <label for="offline-pass" class="form-label fw-semibold">Training Package Passphrase</label>
+        <input type="password" id="offline-pass" class="form-control mb-1" autocomplete="off" aria-describedby="offline-pass-error">
+        <div id="offline-pass-error" class="manual-error" role="alert"></div>
+        <button type="button" id="offline-unlock" class="btn btn-primary w-100 mb-2">Unlock Package and Backup</button>
+      </div>
+      <p id="offline-nopass" class="text-muted small" hidden>No protected training package is loaded, so saving the scans to a file waits until the security code can be checked. Do not clear the browser&rsquo;s site data. See the Recovery Guide if the device must be handed back.</p>
       <button type="button" id="offline-close" class="btn btn-outline-secondary w-100">Close</button>
     </div>
 
@@ -325,6 +331,7 @@
         <button type="button" class="cm-tile" id="cm-t-void"><svg class="ico" aria-hidden="true"><use href="#i-x-circle"/></svg><b>Void a Wrong Scan</b><small>Cancel a scan made by mistake</small></button>
         <button type="button" class="cm-tile" id="cm-t-sync"><svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg><b>Synchronization Review</b><small>Pending, failed and past results<span id="cm-sync-badge" class="cm-badge" hidden></span></small></button>
         <button type="button" class="cm-tile" id="cm-t-backup"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><b>Backup and Recovery</b><small>Save unsent scans to a file or load them back</small></button>
+        <button type="button" class="cm-tile" id="cm-t-package"><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><b>Training Package</b><small>Load, unlock or remove the participant list on this device<span id="cm-pkg-badge" class="cm-badge" hidden></span></small></button>
       </div>
     </div>
 
@@ -422,20 +429,52 @@
 
     <!-- Backup and recovery -->
     <div id="manual-step-backup" hidden>
-      <div class="cm-note warn"><svg class="ico" aria-hidden="true"><use href="#i-warn"/></svg><div>A backup file holds the <b>QR codes</b> of unsent scans, which are as good as passwords for those participants. Keep it on a COA account or device only. Never share it with an &ldquo;Anyone&rdquo; link or send it outside the office.</div></div>
+      <div class="cm-note warn"><svg class="ico" aria-hidden="true"><use href="#i-warn"/></svg><div>A file saved here is a <b>backup copy, not an attendance record</b>: attendance counts only when the server accepts each scan. The recovery file holds the <b>QR codes</b> of the scans, which are as good as passwords for those participants. Keep files on a COA account or device only; never share them with an &ldquo;Anyone&rdquo; link. Saving a file removes nothing from this device.</div></div>
       <h3 class="cm-h3">Save</h3>
-      <div class="d-flex gap-2 flex-wrap mb-3">
-        <button type="button" id="bk-json" class="btn btn-outline-primary flex-fill">Backup File (.json)</button>
-        <button type="button" id="bk-csv" class="btn btn-outline-secondary flex-fill">Readable List (.csv)</button>
+      <fieldset class="mb-2">
+        <legend class="small fw-semibold mb-1">Which Scans</legend>
+        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="bk-scope" id="bk-scope-unsent" value="unsent" checked><label class="form-check-label small" for="bk-scope-unsent">Not Yet Confirmed</label></div>
+        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="bk-scope" id="bk-scope-all" value="all"><label class="form-check-label small" for="bk-scope-all">All Scans on This Device</label></div>
+      </fieldset>
+      <div class="d-flex gap-2 flex-wrap mb-1">
+        <button type="button" id="bk-json" class="btn btn-outline-primary flex-fill">Recovery File (.json)</button>
+        <button type="button" id="bk-csv" class="btn btn-outline-secondary flex-fill">Scan File (.csv)</button>
       </div>
-      <h3 class="cm-h3">Recover</h3>
-      <p class="text-muted small mb-2">Choose a backup file made by this scanner for this training. Scans already on this device are skipped. The server still decides each scan: nothing is recorded until it confirms.</p>
-      <label for="bk-file" class="form-label small mb-1">Backup file</label>
-      <input type="file" id="bk-file" class="form-control mb-2" accept=".json,application/json">
-      <div id="bk-preview" class="bk-preview" role="status" aria-live="polite"></div>
+      <div id="bk-status" class="bk-preview mb-3" role="status" aria-live="polite"></div>
+      <div id="bk-recover-box">
+        <h3 class="cm-h3">Recover</h3>
+        <p class="text-muted small mb-2">Choose a recovery file (.json) made by a scanner of this training. Each scan keeps its original ID and time; a scan already on this device is skipped, and a file can be imported only once. The server still decides each scan.</p>
+        <label for="bk-file" class="form-label small mb-1">Recovery file</label>
+        <input type="file" id="bk-file" class="form-control mb-2" accept=".json,application/json">
+        <div id="bk-preview" class="bk-preview" role="status" aria-live="polite"></div>
+      </div>
       <div class="d-flex gap-2 mt-2">
         <button type="button" id="bk-apply" class="btn btn-success flex-fill" disabled>Add to Unsent Scans</button>
         <button type="button" id="bk-menu" class="btn btn-outline-secondary flex-fill">&larr; Back to the Menu</button>
+      </div>
+    </div>
+
+    <!-- Training package: the participant list for offline validation -->
+    <div id="manual-step-package" hidden>
+      <div id="pkg-info" class="pkg-info" role="status" aria-live="polite"></div>
+      <div id="pkg-unlock-box" hidden>
+        <label for="pkg-pass" class="form-label fw-semibold">Passphrase</label>
+        <input type="password" id="pkg-pass" class="form-control mb-1" autocomplete="off">
+        <button type="button" id="pkg-unlock" class="btn btn-primary w-100 mb-2">Unlock the Package</button>
+      </div>
+      <div id="pkg-load-box">
+        <h3 class="cm-h3">Load a Package</h3>
+        <p class="text-muted small mb-2">A training package (.json) is made by the coordinator for one training. Use synthetic test packages only until the owners and ITO have approved real data. A protected package asks for its passphrase.</p>
+        <label for="pkg-file" class="form-label small mb-1">Package file</label>
+        <input type="file" id="pkg-file" class="form-control mb-2" accept=".json,application/json">
+        <label for="pkg-file-pass" class="form-label small mb-1">Passphrase (protected packages only)</label>
+        <input type="password" id="pkg-file-pass" class="form-control mb-2" autocomplete="off">
+        <button type="button" id="pkg-load" class="btn btn-outline-primary w-100 mb-2">Load Package</button>
+      </div>
+      <div id="pkg-msg" class="bk-preview mb-2" role="status" aria-live="polite"></div>
+      <div class="d-flex gap-2 mt-2 flex-wrap">
+        <button type="button" id="pkg-clear" class="btn btn-outline-danger flex-fill" hidden>Remove Package from This Device</button>
+        <button type="button" id="pkg-menu" class="btn btn-outline-secondary flex-fill">&larr; Back to the Menu</button>
       </div>
     </div>
   </div>
@@ -447,7 +486,12 @@
 
 <!-- Everything the page does (scanning, the clock, the look chosen on the Coordinator Console) -->
 <script src="js/feedback.js"></script>
+<script src="js/db.js"></script>
 <script src="js/script.js"></script>
+<!-- Phase 3: local transactions, synchronization engine and adapters, export and recovery -->
+<script src="js/local.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/recovery.js"></script>
 <!-- The feedback states, the status bar, synchronization review, backup and the coordinator menu -->
 <script src="js/ui.js"></script>
 

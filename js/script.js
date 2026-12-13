@@ -135,25 +135,12 @@ const queueBadge = document.getElementById("queue-status-badge");
 // Global timer variable for clearing results
 let resultDisplayTimeout = null;
 
-// Prevents two syncs from running at the same time
-let isSyncing = false;
-
-// Initialize Offline Queue on startup
-function coaNewLid_() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }   // a scan's id on THIS device (never sent)
-let offlineQueue = (function () {
-  let q = []; try { q = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || "[]"); } catch (e) { q = []; }
-  if (!Array.isArray(q)) q = [];
-  q = q.filter(it => it && typeof it === "object" && typeof it.id === "string");
-  let changed = false;
-  q.forEach(it => { if (!it.lid) { it.lid = coaNewLid_(); changed = true; } });   // scans saved by an older version
-  if (changed) { try { localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(q)); } catch (e) { /* kept in memory */ } }
-  return q;
-})();
-// the queue written to this device; false when the device has no room left
-function coaQueueSave_() {
-  try { if (offlineQueue.length) localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); else localStorage.removeItem(QUEUE_STORAGE_KEY); return true; }
-  catch (e) { return false; }
-}
+// ---- Phase 3: scans are TRANSACTIONS in IndexedDB (js/db.js, js/local.js); js/sync.js sends them (js/config.js > backend).
+// offlineQueue is only a MIRROR of the unconfirmed delivery rows, refreshed by CoaLocal.refreshMirror(); never written here.
+// Each item: { lid (transaction ID), id (participant number), name, timestamp, station, mode, tries, lastError, lastTry, net, recovered, state, validation, foreign }
+let offlineQueue = [];
+let isSyncing = false;                                                    // true while CoaSync runs (painted by the status bar)
+function coaNewLid_() { return (window.CoaLocal && CoaLocal.uuid) ? CoaLocal.uuid() : Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 let coaServerFail = false, coaLastSync = 0, coaSyncFailShown = false;
 try { coaLastSync = Number(localStorage.getItem(COA_LASTSYNC_KEY)) || 0; } catch (e) { coaLastSync = 0; }
 // the server answered a scan: the last synchronization time moves, and the server counts as reachable
@@ -161,16 +148,15 @@ function coaMarkSync_() {
   coaLastSync = Date.now(); coaServerFail = false;
   try { localStorage.setItem(COA_LASTSYNC_KEY, String(coaLastSync)); } catch (e) { /* this session only */ }
 }
-// what happened to scans that were saved on the device (numbers only, no names), newest first, the last 100
+// a line in the synchronization log (IndexedDB "syncLog"; numbers only, no names)
 function coaSyncLogAdd_(e) {
-  let log = []; try { log = JSON.parse(localStorage.getItem(COA_SYNC_LOG_KEY) || "[]"); if (!Array.isArray(log)) log = []; } catch (x) { log = []; }
-  log.unshift({ t: Date.now(), lid: e.lid || "", id: String(e.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1").slice(0, 20), outcome: e.outcome, msg: String(e.msg || "").slice(0, 120) });
-  try { localStorage.setItem(COA_SYNC_LOG_KEY, JSON.stringify(log.slice(0, 100))); } catch (x) { /* not kept */ }
+  if (window.CoaLocal) CoaLocal.addLog("tx", { txId: e.lid || "", outcome: e.outcome, message: String(e.msg || "").slice(0, 200) });
 }
+let coaStorageOk = true;                                                  // false when the local database could not be opened
 
 
 // Network Status Listeners
-window.addEventListener("online", syncOfflineQueue);
+window.addEventListener("online", updateNetworkUI);                     // js/sync.js starts a run when the connection returns
 window.addEventListener("offline", updateNetworkUI);
 
 // ====================================================
@@ -190,8 +176,12 @@ function onScanSuccess(decodedText, decodedResult) {
   }, 3000);
 }
 
-// One scan, from the camera or from a handheld scanner: sent now, or kept on this device when offline
-function coaSubmit_(decodedText, source) {
+// One scan, from the camera, a handheld scanner or the typed-code box.
+// Phase 3 order: (1) validate against the training package, if one is loaded; (2) WRITE the transaction to IndexedDB;
+// (3) only then tell the operator. Online, the new transaction is sent at once and the server's answer is shown;
+// offline (or when the server cannot be reached) the card says "Saved on This Device" - never "Recorded".
+// If the write fails, the card says NOT SAVED and gives the paper procedure (SCANNER_RECOVERY_GUIDE.md §3).
+async function coaSubmit_(decodedText, source) {
   // Clean raw scanned text (supports raw IDs and URLs containing ?id=)
   let scannedId = String(decodedText || "").trim();
   if (scannedId.includes("id=")) {
@@ -200,35 +190,95 @@ function coaSubmit_(decodedText, source) {
     scannedId = scannedId.trim();
   }
   if (!COA_ID_OK.test(scannedId)) { coaUnknownQr_(); return; }          // not a participant code (a web address, a long text): nothing is sent or saved
+  if (/^\d+-[A-Za-z0-9]{4}$/.test(scannedId)) scannedId = scannedId.toUpperCase();
 
   const scanData = {
-    lid: coaNewLid_(),                                                    // on this device only (not sent)
-    id: scannedId,
-    timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
-    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : source === "typed" ? " [typed code]" : ""), // Metadata for audit log
-    station: coaStation,                                                  // the name of this scanner station (kept with a scan saved offline)
+    lid: "", id: scannedId,
+    timestamp: new Date().toISOString(),
+    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : source === "typed" ? " [typed code]" : ""),
+    station: coaStation,
     mode: coaGate ? "break" : ""                                          // Breaks mode: Out / Back at the gate, not the log-in / log-out
   };
   scanData.seq = ++coaScanSeq;                                            // on this device only (not sent)
-  if (coaLookup) {                                                        // My Attendance: this scan only shows the participant's record
+  if (coaLookup) {                                                        // My Attendance: this scan only shows the participant's record (never stored)
     coaLookupSet_(false);
     if (!navigator.onLine || COA_PREVIEW) { playError("No internet right now, so your attendance cannot be looked up. Please try again later or ask the coordinator.", { title: "My Attendance" }); return; }
     scanData.mode = "lookup";
-    coaSetStatus_("busy", "Looking up\u2026", "");
+    coaSetStatus_("busy", "Looking up…", "");
     sendScanToBackend(scanData);
     return;
   }
-
-  if (navigator.onLine) {
-    const hit = COA_PREVIEW ? null : coaRosterFind_(scannedId);
-    if (hit) coaShowPending_(hit);                                        // instant name; the sheet's answer replaces the line above it
-    sendScanToBackend(scanData);
-  } else if (COA_TEST) {
-    coaTestOffline_(scanData);
-  } else {
-    saveToOfflineQueue(scanData);
+  if (COA_TEST) {                                                         // test mode: checked by the server, never stored (a test scan must never be sent later as a real one)
+    if (navigator.onLine) sendScanToBackend(scanData); else coaTestOffline_(scanData);
+    return;
   }
+
+  const live = navigator.onLine && !!(window.CoaSync && CoaSync.network);
+  const pkgName = window.CoaLocal ? CoaLocal.nameOf(CoaLocal.parseCode(scannedId).participantNo) : null;
+  const hit = live ? (coaRosterFind_(scannedId) || null) : null;
+  if (hit) coaShowPending_(hit);                                          // instant name; the answer replaces the line above it
+  else if (live) coaSetStatus_("busy", "Recording…", "");
+
+  let rec = { ok: false, error: new Error("The local database is not available.") };
+  if (window.CoaLocal && coaStorageOk) {
+    try { rec = await CoaLocal.recordScan({ code: scannedId, method: source || "camera", mode: coaGate ? "break" : "normal", station: coaStation, claim: live }); }
+    catch (e) { rec = { ok: false, error: e }; }
+  }
+  if (!rec.ok) { coaStorageFailed_(scanData, rec.error, live); return; }
+  scanData.lid = rec.tx.txId;
+  const person = rec.person ? { id: rec.tx.participantNo, name: rec.person.name, office: rec.person.office } : (pkgName ? { id: rec.tx.participantNo, name: pkgName.name, office: pkgName.office } : (hit || { id: scannedId }));
+
+  if (!rec.queued) { coaShowLocalDecision_(rec, person); return; }        // decided on this device against the package: saved for the record, not sent
+  if (!live) { coaShowSaved_(scanData, person, rec); return; }
+
+  let r;
+  try { r = await CoaSync.sendNow(rec.tx.txId); } catch (e) { r = { outcome: "retry", net: true }; }
+  coaShowSendResult_(scanData, person, rec, r);
 }
+
+// the scan is on the device; the server has not confirmed it
+function coaShowSaved_(scanData, person, rec) {
+  const why = rec && rec.validation === "valid" ? "Checked against this device's participant list. " : "";
+  showScanResult({ kind: "local", state: "saved", person: person, recent: "offline", lid: scanData.lid,
+    msg: why ? "<small>" + why + "It is sent automatically when the connection returns.</small>" : "" });
+  updateNetworkUI();
+}
+// what the backend answered for a transaction that was just sent
+function coaShowSendResult_(scanData, person, rec, r) {
+  const older = scanData.seq !== coaScanSeq;
+  if (r.outcome === "accepted" || r.outcome === "duplicate" || r.outcome === "rejected") {
+    coaMarkSync_(); updateNetworkUI();
+    const data = r.data && typeof r.data === "object" ? r.data : null;     // the prototype server's own answer (name, greeting, late)
+    if (data) { coaShowServerAnswer_(scanData, data, older); return; }
+    const o = { person: person, recent: true, lid: scanData.lid };
+    if (r.outcome === "accepted") { if (older) showScanResult(Object.assign({ kind: "success", quiet: true, msg: "Recorded" }, o)); else playSuccess(r.message || "Attendance recorded.", o); }
+    else if (r.outcome === "duplicate") showScanResult(Object.assign({ kind: "warn", state: "duplicate", msg: r.message || "", quiet: older }, o));
+    else showScanResult(Object.assign({ kind: "error", msg: r.message || "Refused by the server.", code: r.code, quiet: older }, o));
+    return;
+  }
+  coaServerFail = !!r.net && navigator.onLine; updateNetworkUI();
+  if (older) { coaRecentAdd_({ name: person.name || "No. " + coaShownId_(scanData.id), status: "offline", note: "Waiting to be sent", lid: scanData.lid }); return; }
+  coaShowSaved_(scanData, person, rec);
+}
+// a package-mode decision made on this device (the transaction is kept for the record and the exports, but not sent)
+function coaShowLocalDecision_(rec, person) {
+  const v = rec.validation, o = { person: person, recent: true, lid: rec.tx.txId };
+  if (v === "duplicate-window") showScanResult(Object.assign({ kind: "warn", state: "localdup", msg: "" }, o));
+  else if (v === "not-in-list") showScanResult(Object.assign({ kind: "error", state: "notreg", msg: "Participant No. " + coaShownId_(rec.tx.participantNo) + " is not in this training's package." }, o, { person: { id: rec.tx.participantNo } }));
+  else if (v === "invalid-code") showScanResult(Object.assign({ kind: "error", state: "invalid", msg: "" }, o, { person: { id: rec.tx.participantNo } }));
+  else if (v === "not-training-day") showScanResult(Object.assign({ kind: "error", state: "notday", msg: "" }, o));
+  else showScanResult(Object.assign({ kind: "error", state: "pkgissue", msg: v === "package-expired" ? "The training package has expired." : "The training package is locked." }, o));
+}
+// The local write failed. Online, the scan is still sent directly (the SERVER's answer is then true); offline, nothing
+// holds it: the operator is told plainly and given the paper procedure. Never "saved" without a confirmed write.
+function coaStorageFailed_(scanData, err, live) {
+  console.error("The scan could not be written to this device:", err);
+  coaSay_("Warning: this device could not save the scan.", true);
+  if (live && SCRIPT_URL) { scanData.unsaved = true; sendScanToBackend(scanData); return; }
+  showScanResult({ kind: "error", state: "notsaved", person: { id: scanData.id }, recent: true, keep: true, persist: true,
+    msg: "Participant No. <b>" + coaStrip_(coaShownId_(scanData.id)) + "</b> at <b>" + coaStrip_(new Date().toLocaleTimeString("en-US")) + "</b>" });
+}
+
 // a QR code that is not a participant code: said at once, never sent to the server and never kept in the queue
 function coaUnknownQr_() {
   showScanResult({ kind: "error", state: "unknown", msg: "The QR code is not a participant code.", recent: true });
@@ -237,20 +287,20 @@ function coaUnknownQr_() {
 function coaShowPending_(p) {
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   const nm = document.createElement("b"); nm.textContent = p.name;
-  coaSetStatus_("busy", "Recording\u2026", nm.outerHTML);
+  coaSetStatus_("busy", "Recording…", nm.outerHTML);
   coaSetPerson_({ id: p.id, name: p.name, office: p.office }, new Date(), "busy");
   coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), 20000);   // if the sheet never answers
 }
 // test mode without internet: nothing is kept (a test scan must never be sent later as a real one)
 function coaTestOffline_(scanData) {
-  playError("Test mode: no internet, so the code could not be checked. Nothing was saved.", { title: "Test Scan \u2014 Offline", person: { id: scanData.id }, recent: true, test: true });
+  playError("Test mode: no internet, so the code could not be checked. Nothing was saved.", { title: "Test Scan — Offline", person: { id: scanData.id }, recent: true, test: true });
 }
 
 function onScanError(errorMessage) {
   // Ignore continuous frame-scan errors
 }
 
-// Builds the request body so live scans and queued scans are sent identically
+// The request body of the prototype server (also built by the prototype adapter in js/sync.js)
 function buildPayload(item) {
   return JSON.stringify({
     id: item.id,
@@ -262,6 +312,8 @@ function buildPayload(item) {
   });
 }
 
+// Direct request to the prototype server WITHOUT a local transaction. Used only for: My Attendance (a look-up, never
+// recorded), test-mode scans (never stored), and the storage-failure fallback (scanData.unsaved).
 function sendScanToBackend(scanData) {
   fetch(SCRIPT_URL, {
     method: "POST",
@@ -279,137 +331,97 @@ function sendScanToBackend(scanData) {
         else playError(data.message || "Your attendance could not be looked up.", { title: "My Attendance" });
         return;
       }
-      coaMarkSync_(); updateNetworkUI();                                  // the server answered: this is the "last synchronization"
-      const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
-      if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
-      if (data.status === "success") {
-        const o = { person: data.person || { id: scanData.id }, late: data.late, recent: typeof data.recent === "string" ? data.recent : true, test: !!data.test };
-        if (data.kind === "warn" || data.kind === "info") o.kind = data.kind;
-        if (typeof data.title === "string") o.title = data.title;
-        if (older) showScanResult(Object.assign({ kind: "success", msg: data.message, quiet: true }, o)); else playSuccess(data.message, o);
-        refreshAttendanceCount();
-        if (coaRoster && data.person && data.person.id) {                    // a walk-in added on another device, or details corrected in the Masterlist: the list on this device is refreshed
-          const mine = coaRoster.map[String(data.person.id)];
-          if (!mine || (data.person.name && mine.n && mine.n !== data.person.name && !data.short)) coaRosterRefresh_();
-        }
-      } else {
-        const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true, code: data.code };
-        if (older) showScanResult(Object.assign({ kind: "error", msg: data.message || "Scan not recorded", quiet: true }, o)); else playError(data.message || "ID Not Found or Cooldown Active", o);
-      }
+      coaMarkSync_(); updateNetworkUI();
+      coaShowServerAnswer_(scanData, data, scanData.seq !== coaScanSeq);
+      if (scanData.unsaved) coaSay_("The server recorded the scan, but this device could not keep a copy.", true);
     })
     .catch(err => {
       if (scanData.mode === "lookup") { playError("Your attendance could not be looked up (no connection). Please try again.", { title: "My Attendance" }); return; }
-      console.warn("Network request failed. Saving scan to offline queue.", err);
+      console.warn("Direct request failed.", err);
       coaServerFail = navigator.onLine; updateNetworkUI();
-      if (COA_TEST) coaTestOffline_(scanData); else saveToOfflineQueue(scanData);
+      if (scanData.unsaved) {
+        showScanResult({ kind: "error", state: "notsaved", person: { id: scanData.id }, recent: true, keep: true, persist: true,
+          msg: "Participant No. <b>" + coaStrip_(coaShownId_(scanData.id)) + "</b> at <b>" + coaStrip_(new Date(scanData.timestamp).toLocaleTimeString("en-US")) + "</b>" });
+      } else if (COA_TEST) coaTestOffline_(scanData);
     });
 }
-
-function saveToOfflineQueue(scanData) {
-  scanData.tries = 0;
-  offlineQueue.push(scanData);
-  if (!coaQueueSave_()) {                                                  // the device has no room: say so, never pretend it was saved
-    offlineQueue.pop();
-    showScanResult({ kind: "error", state: "error", title: "Could Not Save the Scan", msg: "This device has no room left to keep the scan. Do not close the page. Ask a coordinator to save the unsent scans to a file, or free some space.", person: { id: scanData.id }, recent: true });
-    return;
+// the prototype server's answer on the card (shared by the live path and the direct requests)
+function coaShowServerAnswer_(scanData, data, older) {
+  if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
+  if (data.status === "success") {
+    const o = { person: data.person || { id: scanData.id }, late: data.late, recent: typeof data.recent === "string" ? data.recent : true, test: !!data.test, lid: scanData.lid || "" };
+    if (data.kind === "warn" || data.kind === "info") o.kind = data.kind;
+    if (typeof data.title === "string") o.title = data.title;
+    if (older) showScanResult(Object.assign({ kind: "success", msg: data.message, quiet: true }, o)); else playSuccess(data.message, o);
+    refreshAttendanceCount();
+    if (coaRoster && data.person && data.person.id) {                    // a walk-in added on another device, or details corrected in the Masterlist: the list on this device is refreshed
+      const mine = coaRoster.map[String(data.person.id)];
+      if (!mine || (data.person.name && mine.n && mine.n !== data.person.name && !data.short)) coaRosterRefresh_();
+    }
+  } else {
+    const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true, code: data.code, lid: scanData.lid || "" };
+    if (older) showScanResult(Object.assign({ kind: "error", msg: data.message || "Scan not recorded", quiet: true }, o)); else playError(data.message || "ID Not Found or Cooldown Active", o);
   }
-  // A scan kept only on this device is NOT a confirmed attendance record: its own state, color, icon, sound and words say so.
-  showScanResult({ kind: "local", state: "saved", person: coaRosterFind_(scanData.id) || { id: scanData.id }, recent: "offline", lid: scanData.lid });
-  updateNetworkUI();
 }
 
-// Sends queued scans one at a time, oldest first.
-// Each scan is removed from the queue only after the server has answered it,
-// so a dropped connection never loses or duplicates scans.
+// kept for older callers: a scan that only this device holds is written through CoaLocal like any other
+function saveToOfflineQueue(scanData) { return coaSubmit_(scanData.id, "camera"); }
+
+// Sync Now and the automatic triggers: one run of js/sync.js (batches, per-transaction results, backoff).
 // opts.manual: the "Sync Now" button (the result is always shown).
 async function syncOfflineQueue(opts) {
   opts = opts && typeof opts === "object" && !(typeof Event !== "undefined" && opts instanceof Event) ? opts : {};
-  if (COA_PREVIEW) return;
+  if (COA_PREVIEW || !window.CoaSync) return;
+  if (!CoaSync.network) {
+    if (opts.manual) coaSyncFeedback_({ kind: "info", state: "pending", title: "File Exchange", msg: "This scanner hands scans over by file. Open Coordinator Tools > Backup and Recovery and save the Scan File." }, true);
+    return;
+  }
+  if (!navigator.onLine) {
+    if (opts.manual) coaSyncFeedback_({ kind: "warn", state: "warn", title: "No Connection", msg: "There is no internet connection. The scans stay on this device and are sent when it returns." }, true);
+    return;
+  }
+  if (opts.manual && window.CoaLocal) {                                  // a coordinator's Sync Now also retries failed scans at once
+    const failed = offlineQueue.filter(x => x.state === "failed").map(x => x.lid);
+    if (failed.length) await CoaLocal.retry(failed);
+  }
+  let sum = null;
+  try { sum = await CoaSync.run({ manual: !!opts.manual }); } catch (e) { console.error("Synchronization run failed:", e); }
   updateNetworkUI();
-
-  if (isSyncing || !navigator.onLine || offlineQueue.length === 0) {
-    if (opts.manual) {
-      if (isSyncing) coaSyncFeedback_({ kind: "info", state: "pending", msg: "Sending is already in progress." }, true);
-      else if (!navigator.onLine) coaSyncFeedback_({ kind: "warn", state: "warn", title: "No Connection", msg: "There is no internet connection. The scans stay on this device and are sent when it returns." }, true);
-      else coaSyncFeedback_({ kind: "success", state: "synced", msg: "Nothing is waiting: every scan on this device has been sent." }, true);
+  if (sum && sum.busy && opts.manual) coaSyncFeedback_({ kind: "info", state: "pending", msg: "Sending is already in progress." }, true);
+}
+// what a finished run (automatic or Sync Now) tells the operator; registered with CoaSync.onRun at start
+function coaReportRun_(sum) {
+  const opts = { manual: !!sum.manual };
+  updateNetworkUI();
+  const s1 = n => n + " scan" + (n === 1 ? "" : "s"), left = offlineQueue.filter(x => x.state !== "rejected").length, bad = offlineQueue.filter(x => x.state === "rejected").length;
+  if (sum.sent === 0 && !left && !bad) { if (opts.manual) coaSyncFeedback_({ kind: "success", state: "synced", msg: "Nothing is waiting: every scan on this device has been sent." }, true); return; }
+  if (sum.accepted || sum.duplicate) coaMarkSync_();
+  const ok = sum.accepted + sum.duplicate;
+  if ((sum.failed || sum.stoppedBy === "network" || sum.stoppedBy === "error") && !ok) {   // nothing got through: the connection or the server is the problem
+    coaServerFail = sum.stoppedBy === "network";
+    updateNetworkUI();
+    if (!coaSyncFailShown || opts.manual) {
+      coaSyncFailShown = true;
+      const first = offlineQueue.find(x => x.lastError && x.state === "failed");
+      coaSyncFeedback_({ kind: "error", state: "syncfail", msg: (first ? first.lastError + " " : "") + s1(left) + " still waiting on this device. The scanner retries by itself.", keep: true }, opts.manual);
     }
     return;
   }
-  isSyncing = true;
-  updateNetworkUI();
-
-  let synced = 0;
-  let skipped = 0;
-  let failure = null;
-
-  try {
-    while (offlineQueue.length > 0) {
-      const item = offlineQueue[0];
-      let result;
-      try {
-        const response = await fetch(SCRIPT_URL, {
-          method: "POST",
-          mode: "cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: buildPayload(item)
-        });
-        if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
-
-        result = await response.json();
-        const msg = result.message || "";
-
-        // Final answers: logged, already logged, or ID not in Masterlist.
-        // Anything else (bad key, missing sheet, server error) keeps the scan queued.
-        const isFinal =
-          result.status === "success" ||
-          msg.includes("Already Logged") ||
-          msg.includes("ID Not Found");
-        if (!isFinal) throw new Error(msg || "Unexpected server response");
-      } catch (err) {
-        // remember why this scan is still waiting (shown in Coordinator Tools > Synchronization Review)
-        const net = err instanceof TypeError || /failed to fetch|network|load failed/i.test(String(err && err.message));
-        item.tries = (item.tries || 0) + 1; item.lastTry = Date.now(); item.net = net;
-        item.lastError = net ? "The server could not be reached." : coaPlain_(String(err && err.message || err)).slice(0, 160);
-        coaQueueSave_();
-        throw err;
-      }
-
-      const msg = result.message || "";
-      const ok = result.status === "success";
-      if (ok) synced++; else skipped++;
-      coaSyncLogAdd_({ lid: item.lid, id: item.id, outcome: ok ? "confirmed" : "skipped", msg: ok ? "" : coaPlain_(msg) });
-      coaRecentConfirm_(item.lid, ok ? "ok" : /already logged/i.test(msg) ? "dup" : "error", ok ? "Sent to the server" : coaPlain_(msg).slice(0, 40));
-
-      offlineQueue.shift();
-      coaQueueSave_();
-      coaMarkSync_();
-      updateNetworkUI();
-    }
-
+  if (sum.failed || sum.rejected) {                                       // a partial result: told per outcome, never as full success
     coaSyncFailShown = false;
-    const s1 = n => n + " scan" + (n === 1 ? "" : "s");
-    if (skipped === 0) {
-      coaSyncFeedback_({ kind: "success", state: "synced", msg: `All ${s1(synced)} saved on this device ${synced === 1 ? "was" : "were"} sent and confirmed by the server.`, keep: true }, opts.manual);
-    } else {
-      coaSyncFeedback_({ kind: "success", state: "synced", msg: `${s1(synced)} saved on this device ${synced === 1 ? "was" : "were"} confirmed. ${skipped} skipped by the server (already logged or not in the Masterlist). See Coordinator Tools > Synchronization Review.`, keep: true }, opts.manual);
-    }
+    coaSyncFeedback_({ kind: "warn", state: "warn", title: "Synchronization Finished with Problems", keep: true,
+      msg: s1(ok) + " confirmed by the server" + (sum.duplicate ? " (" + sum.duplicate + " already recorded)" : "") + "." +
+        (sum.rejected ? " " + s1(sum.rejected) + " refused by the server: see Coordinator Tools > Synchronization Review." : "") +
+        (sum.failed ? " " + s1(sum.failed) + " not accepted this time; the scanner retries by itself." : "") }, opts.manual);
     refreshAttendanceCount();
-  } catch (err) {
-    console.error("Failed to sync offline queue:", err);
-    failure = err;
-  } finally {
-    isSyncing = false;
-    updateNetworkUI();
+    return;
   }
-  if (failure) {
-    coaServerFail = failure instanceof TypeError;
-    updateNetworkUI();
-    if (!coaSyncFailShown || opts.manual) {                                // once for each run of failures, not at every retry
-      coaSyncFailShown = true;
-      const left = offlineQueue.length, why = offlineQueue[0] && offlineQueue[0].lastError ? offlineQueue[0].lastError : "The scans could not be sent.";
-      coaSyncFeedback_({ kind: "error", state: "syncfail", msg: why + " " + left + " scan" + (left === 1 ? "" : "s") + " still waiting on this device.", keep: true }, opts.manual);
-    }
-  }
+  coaSyncFailShown = false;
+  if (!sum.sent) { if (opts.manual && bad) coaSyncFeedback_({ kind: "warn", state: "warn", title: "Review Needed", msg: s1(bad) + " refused by the server " + (bad === 1 ? "needs" : "need") + " a coordinator's review: Coordinator Tools > Synchronization Review." }, true); return; }
+  coaSyncFeedback_({ kind: sum.rejected ? "warn" : "success", state: sum.rejected ? "warn" : "synced", title: sum.rejected ? "Synchronization Finished with Problems" : undefined,
+    msg: `${s1(sum.accepted + sum.duplicate)} confirmed by the server${sum.duplicate ? " (" + sum.duplicate + " were already recorded)" : ""}.` +
+      (sum.rejected ? ` ${s1(sum.rejected)} refused by the server: see Coordinator Tools > Synchronization Review.` : "") + (left ? ` ${s1(left)} still waiting.` : ""), keep: true }, opts.manual);
+  refreshAttendanceCount();
 }
 // A synchronization message goes on the big card only when the card is idle (or the coordinator pressed Sync Now),
 // so it never covers a participant's result at the door. It always updates the status chips and the screen reader.
@@ -512,7 +524,7 @@ function showScanResult(o) {
   // the words: the sheet's message, without the opening words that the title already says; the state's own help when there is none
   let html = coaSafeHtml_(state === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, ""));
   if (!coaStrip_(html) && S.help) html = S.help;
-  else if (S.help && ["unknown", "notreg", "wrongsem", "invalid", "camera"].indexOf(state) >= 0) html += "<br><small>" + S.help + "</small>";
+  else if (S.help && ["unknown", "notreg", "wrongsem", "invalid", "camera", "notday", "pkgissue", "notsaved"].indexOf(state) >= 0) html += "<br><small>" + S.help + "</small>";
   coaSetStatus_(S.kind, title, html || "&nbsp;", state);
   if (person && (person.name || person.id) && !coaIsErrorState_(state)) coaSetPerson_(person, person.when ? new Date(person.when) : null, state);
   else if (person && person.name) coaSetPerson_(person, null, state);
@@ -548,8 +560,8 @@ function coaLastOkPaint_() {
 // the line in the recent scans list for this result (see coaRecentAdd_)
 function coaRecentFromResult_(o, state, msg) {
   const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
-  const status = state === "test" ? "test" : (o.recent === "offline" || state === "saved") ? "offline" : state === "duplicate" ? "dup" : coaIsErrorState_(state) ? "error" : state === "late" ? "late" : "ok";
-  const label = { test: "Test, not recorded", offline: "Waiting to be sent", dup: "Already logged", error: (COA_STATES[state] || {}).title || "Not recorded", late: "Late", ok: "" }[status];
+  const status = state === "test" ? "test" : (o.recent === "offline" || state === "saved") ? "offline" : (state === "duplicate" || state === "localdup") ? "dup" : coaIsErrorState_(state) ? "error" : state === "late" ? "late" : "ok";
+  const label = { test: "Test, not recorded", offline: "Waiting to be sent", dup: state === "localdup" ? "Already scanned here" : "Already logged", error: (COA_STATES[state] || {}).title || "Not recorded", late: "Late", ok: "" }[status];
   const generic = state === "invalid" ? "Invalid QR Code" : state === "unknown" ? "Unknown QR Code" : state === "wrongsem" ? "Wrong Seminar" : "";
   coaRecentAdd_({ name: p.name || generic || (sid ? "No. " + sid : "Unknown code"), status: status, note: (status === "ok" && typeof o.recent === "string" && o.recent !== "offline") ? o.recent : label, lid: o.lid || "" });
 }
@@ -997,13 +1009,13 @@ async function postToBackend(payload) {
 }
 
 function manualShowStep(step) {
-  ["pin", "offline", "menu", "search", "confirm", "walkin", "voidlist", "voidconfirm", "status", "sync", "backup"].forEach(name => {
+  ["pin", "offline", "menu", "search", "confirm", "walkin", "voidlist", "voidconfirm", "status", "sync", "backup", "package"].forEach(name => {
     manualEl("manual-step-" + name).hidden = (name !== step);
   });
   const unlocked = !!manualPin && ["pin", "offline"].indexOf(step) < 0;
   manualEl("cm-session").hidden = !unlocked;                              // while unlocked: who may do what, and the countdown to the lock
   if (typeof coaCoordTick_ === "function") coaCoordTick_();
-  const focusId = { pin: "manual-pin", search: "manual-search", walkin: "wi-surname", menu: "cm-t-checkin", offline: "offline-export-json", sync: "tab-pending", backup: "bk-json" }[step];
+  const focusId = { pin: "manual-pin", search: "manual-search", walkin: "wi-surname", menu: "cm-t-checkin", offline: "offline-close", sync: "tab-pending", backup: "bk-json", package: "pkg-file" }[step];
   if (focusId) setTimeout(() => { const f = manualEl(focusId); if (f && !manualEl("manual-overlay").hidden) f.focus(); }, 50);
 }
 function showManualMenu() {
@@ -1029,6 +1041,7 @@ document.addEventListener("visibilitychange", () => {
 // Forget the code and the participant list; the next opening asks for the code again
 function lockManual() {
   clearTimeout(manualLockTimer);
+  if (typeof coaOfflineAuthUntil !== "undefined") coaOfflineAuthUntil = 0;   // the offline export permission ends too
   manualPin = null;
   manualParticipants = [];
   manualSelected = null;
@@ -1041,7 +1054,6 @@ function showManualPinStep() {
   manualShowStep("pin");
   manualEl("manual-pin").value = "";
   manualEl("manual-pin-error").textContent = "";
-  manualEl("pin-export-link").hidden = !offlineQueue.length;              // unsent scans can be saved to a file even without the code
 }
 
 function setManualMode(mode) {
@@ -1448,6 +1460,7 @@ function initManualCheckin() {
   manualEl("cm-t-void").addEventListener("click", () => { setManualMode("void"); goToManualSearch(); });
   manualEl("cm-t-sync").addEventListener("click", () => { if (typeof coaSyncReviewOpen_ === "function") coaSyncReviewOpen_(); });
   manualEl("cm-t-backup").addEventListener("click", () => { if (typeof coaBackupOpen_ === "function") coaBackupOpen_(); });
+  manualEl("cm-t-package").addEventListener("click", () => { if (typeof coaPackageOpen_ === "function") coaPackageOpen_(); });
   manualEl("status-back").addEventListener("click", goToManualSearch);
   manualEl("manual-mode-back").addEventListener("click", showManualMenu);
   manualEl("wi-back").addEventListener("click", showManualMenu);
@@ -1469,6 +1482,26 @@ function initManualCheckin() {
   });
 }
 
+// The local database: opened at start. If it cannot be opened (private mode, blocked storage, a very old browser),
+// the scanner says so on the card and in the status bar; scans are then sent only while online and never "saved".
+async function coaLocalStart_() {
+  if (!window.CoaLocal || !window.CoaDb) { coaStorageOk = false; return; }
+  CoaDb.onEvent(ev => showScanResult({ kind: "warn", state: "warn", title: "Reload Needed", msg: coaStrip_(ev.message), keep: true, persist: true, sound: false }));
+  if (window.CoaSync) { CoaSync.onChange(() => { isSyncing = CoaSync.isRunning(); updateNetworkUI(); }); CoaSync.onRun(coaReportRun_); }
+  try {
+    await CoaLocal.init();
+    coaStorageOk = true;
+    if (coaStandalone_()) CoaDb.requestPersist();                         // an installed app asks the browser to protect its storage
+    if (window.CoaSync) CoaSync.start();
+  } catch (e) {
+    coaStorageOk = false;
+    console.error("The local database could not be opened:", e);
+    showScanResult({ kind: "error", state: "warn", title: "Device Storage Unavailable", keep: true, persist: true, sound: false,
+      msg: "This browser does not let the scanner store scans on the device (private window, blocked site data, or no room). <b>Scans made without internet cannot be kept.</b> Use a normal browser window, or keep the paper log. See the Recovery Guide." });
+  }
+  updateNetworkUI();
+}
+
 // ====================================================
 // INITIALIZE SCANNER ENGINE
 // ====================================================
@@ -1483,8 +1516,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (coaEl("coa-instant")) coaEl("coa-instant").setAttribute("aria-label", "Instant names");
   coaInstallPaint_();
 
-  // If scans were left in the queue (e.g. page was closed while offline), send them now
-  syncOfflineQueue();
+  // Phase 3: open the local database (and move any Phase 2 queue into it), then start the synchronization engine,
+  // which sends scans left from an earlier session at once and then retries with backoff
+  coaLocalStart_();
 
   // Coordinator Tools button & window
   initManualCheckin();

@@ -11,7 +11,7 @@
 window.COA_SCANNER_CONFIG = {
   // The application version shown in the header and the status bar.
   // When any file of the scanner changes, raise this AND COA_CACHE in sw.js.
-  version: "2.0.0",
+  version: "3.0.0-dev",
   releaseDate: "2026-12-13",
 
   appName: "Training Attendance Scanner",
@@ -22,5 +22,22 @@ window.COA_SCANNER_CONFIG = {
   // The left logo (the office running the training) and the right logo (the partner agency).
   // Example: "assets/logos/my-office.png". Empty = no logo.
   logos: { office: "", agency: "" },
-  logoAlt: { office: "Office logo", agency: "Partner agency logo" }
+  logoAlt: { office: "Office logo", agency: "Partner agency logo" },
+
+  // ---- Phase 3: where scans are sent (js/sync.js). NOT taken from the link: only this file decides.
+  //   "prototype"  the Google Apps Script web app of the training link (test data only; the default, as before)
+  //   "test"       a local test server: testUrl must be http://localhost or http://127.0.0.1 (never production)
+  //   "file"       no network: scans are handed over as a Scan File (file exchange, SCANNER_FILE_EXCHANGE_SPEC.md)
+  // A Microsoft 365 (Graph) adapter does not exist yet: it needs ITO's authorization (AD-03 A, AD-16).
+  backend: {
+    adapter: "prototype",
+    testUrl: "http://127.0.0.1:8787/api/attendance/batch",
+    batchSize: 25,            // transactions per request (the prototype adapter still sends them one by one)
+    requestTimeoutMs: 15000   // a request that takes longer counts as "not reachable" and is retried
+  },
+
+  // ---- Phase 3: local checks (js/local.js)
+  attendance: {
+    duplicateWindowSec: 300   // a second scan of the same participant, same mode and session within 5 minutes is "Already Scanned"
+  }
 };
