@@ -1,0 +1,242 @@
+{
+ "suite": "p4-functional",
+ "ranAt": "2026-12-13T22:53:17.312Z",
+ "passed": 36,
+ "failed": 0,
+ "items": [
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "seminar package loads (40 participants, 2 days, 4 sessions)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "QR (camera path): identified and saved on the device",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "participant identified by name and office from the package",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "success feedback card says it is waiting to be sent",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "duplicate scan inside the window: Already Scanned",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "unknown participant (number not in the package): Participant Not Registered",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "invalid QR (wrong check code): Invalid QR Code",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "QR that is not a participant code (a web address): Unknown QR Code, nothing saved",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "hostile QR text is refused as Unknown QR Code",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "QR of another seminar (same number, other check code): refused, not queued",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "participant number of another seminar's bigger roster: refused, not queued",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "Wrong Seminar wording",
+   "ok": null,
+   "detail": "package mode has no separate 'Wrong Seminar' message: another seminar's QR shows Invalid QR Code or Participant Not Registered (see findings F-01)"
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "every attempt (valid, duplicate, invalid, unknown, not in list) is in the local history",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "participant attendance history: the participant's transactions can be listed from the device",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Package, QR scanning, identification, feedback",
+   "name": "no page errors (A1)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "day 1 morning: second scan 3 min later (inside the 5-minute window) is a duplicate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "day 1 morning: a scan 20 min later (outside the window) is saved as a new transaction; the backend decides what counts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "day 1 afternoon (another session): the same participant is saved again, not a duplicate",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "day 2: the same participant is saved again",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "a date that is not a training day is refused (Not a training day)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "transactions carry the training day and the session",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Multiple sessions and multiple training days",
+   "name": "no page errors (A2)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Multiple devices, one backend",
+   "name": "each device has its own device ID",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Multiple devices, one backend",
+   "name": "both devices synchronize",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Multiple devices, one backend",
+   "name": "the backend holds six scans (each device's scan has its own scan key)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Multiple devices, one backend",
+   "name": "same participant scanned on two devices",
+   "ok": null,
+   "detail": "both scans reached the backend as separate transactions (the backend decides which counts: SCANNER_BACKEND_MAPPING.md)"
+  },
+  {
+   "section": "3. Multiple devices, one backend",
+   "name": "no page errors (A3)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "coordinator tools refuse a wrong security code",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "coordinator tools open with the right security code",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "manual check-in: confirmed result with the participant's name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "walk-in: required fields are checked before anything is sent",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "walk-in: added and checked in (online)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "participant attendance logs of the day are shown (coordinator)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "wrong-scan voiding: the participant's active scans are listed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "wrong-scan voiding: voided with a reason, confirmation shown",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "wrong-scan voiding: the voided scan is no longer listed as active",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "offline: coordinator tools do not pretend to work (manual check-in, walk-in and voiding are online-only)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "offline manual check-in / walk-in / voiding",
+   "ok": null,
+   "detail": "NOT available offline in the current scanner (they need the prototype server): see findings F-02"
+  },
+  {
+   "section": "4. Manual check-in, walk-in, participant logs and wrong-scan voiding (prototype server, online)",
+   "name": "no page errors (B)",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}
