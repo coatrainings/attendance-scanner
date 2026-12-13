@@ -1,6 +1,20 @@
-// 1. Dynamic Script URL from ?scriptUrl= parameter with fallback
+// 1. Script URL: ?scriptUrl= (the training's link), else the one this device used last, else the default.
+// Only a Google Apps Script web app address is accepted, so a crafted link cannot send scans, the security code or walk-in
+// details to another server. The chosen address is remembered, so the installed app (which opens without the link's
+// "?scriptUrl=...") goes back to the same training.
 const urlParams = new URLSearchParams(window.location.search);
-const SCRIPT_URL = urlParams.get('scriptUrl') || "https://script.google.com/macros/s/AKfycbxCO3nqijuCoC3Cw-Oi9VMMWDSXnPZkCqYlRv_mhJ3AJr5_YKYPZBJ5IpUNeQO2souPfw/exec";
+const COA_URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
+const COA_URL_KEY = "coaScriptUrl";
+const COA_URL_DEFAULT = "https://script.google.com/macros/s/AKfycbxCO3nqijuCoC3Cw-Oi9VMMWDSXnPZkCqYlRv_mhJ3AJr5_YKYPZBJ5IpUNeQO2souPfw/exec";
+const SCRIPT_URL = (function () {
+  const asked = (urlParams.get("scriptUrl") || "").trim();
+  if (asked) {
+    if (COA_URL_OK.test(asked)) { try { localStorage.setItem(COA_URL_KEY, asked); } catch (e) { /* this time only */ } return asked; }
+    console.warn("The scriptUrl in the link is not a Google Apps Script web app address, so it was ignored.");
+  }
+  let kept = ""; try { kept = localStorage.getItem(COA_URL_KEY) || ""; } catch (e) { kept = ""; }
+  return COA_URL_OK.test(kept) ? kept : COA_URL_DEFAULT;
+})();
 
 // Live preview inside the Coordinator Console (Customize Scanner): ?preview=1 shows sample data, uses no camera,
 // sends nothing to the sheet and takes the look from the console (window messages) instead of the saved one
@@ -83,6 +97,29 @@ function coaInstantClick_() {
   openManualModal();
   coaInstantAsk = true;
   const tt = document.getElementById("manual-title"); if (tt) tt.textContent = "Turn On Instant Names";
+}
+
+// ---- INSTALL AS AN APP (Chrome, Edge, Android: the browser's install prompt; iPhone and iPad: Add to Home Screen)
+let coaInstallEvt = null;
+function coaStandalone_() { try { return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; } catch (e) { return false; } }
+function coaIos_() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function coaInstallPaint_() {
+  const b = document.getElementById("coa-install"); if (!b) return;
+  b.hidden = COA_PREVIEW || coaStandalone_() || !(coaInstallEvt || coaIos_());
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); coaInstallEvt = e; coaInstallPaint_(); });
+window.addEventListener("appinstalled", () => {
+  coaInstallEvt = null; coaInstallPaint_();
+  showScanResult({ kind: "success", title: "App Installed", msg: "The scanner is now on this device. Open it from the home screen, the desktop or the Start menu.", keep: true });
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* the browser decides */ }
+});
+async function coaInstallClick_() {
+  if (coaInstallEvt) {
+    const evt = coaInstallEvt; coaInstallEvt = null; coaInstallPaint_();
+    try { evt.prompt(); await evt.userChoice; } catch (e) { /* closed */ }
+    return;
+  }
+  if (coaIos_()) showScanResult({ kind: "info", title: "Install on iPhone or iPad", msg: "Tap the <b>Share</b> button in Safari, then choose <b>Add to Home Screen</b>.", keep: true });
 }
 
 // Local Audio Elements & Status Badge
@@ -1281,6 +1318,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (COA_PREVIEW) { coaPreviewStart_(); return; }
   coaOfflineStart_();
   updateNetworkUI();
+  if (coaEl("coa-install")) coaEl("coa-install").onclick = coaInstallClick_;
+  coaInstallPaint_();
 
   // If scans were left in the queue (e.g. page was closed while offline), send them now
   syncOfflineQueue();
