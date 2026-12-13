@@ -25,6 +25,11 @@ const API_KEY = "COA_SEMINAR_2026_SECURE_TOKEN_9981";
 
 const DEPLOYMENT_ID = (SCRIPT_URL.split("/s/")[1] || SCRIPT_URL).split("/")[0];
 const QUEUE_STORAGE_KEY = "attendance_offline_queue_" + DEPLOYMENT_ID;
+const COA_SYNC_LOG_KEY = "attendance_sync_log_" + DEPLOYMENT_ID;     // what happened to scans that were saved on the device (no names)
+const COA_LASTSYNC_KEY = "attendance_last_sync_" + DEPLOYMENT_ID;
+const COA_CFG = window.COA_SCANNER_CONFIG || {};                      // branding and version (js/config.js)
+const COA_VERSION = String(COA_CFG.version || "dev");
+const COA_ID_OK = /^[A-Za-z0-9_-]{1,40}$/;                            // what a participant code looks like once the number is taken out of it
 
 // ---- INSTANT NAMES: this training's participant list kept on the device, so the name shows the moment a QR code is read.
 // The sheet still checks and records every scan; its answer (Recorded, Late, Already Logged...) follows a moment later.
@@ -110,7 +115,7 @@ function coaInstallPaint_() {
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); coaInstallEvt = e; coaInstallPaint_(); });
 window.addEventListener("appinstalled", () => {
   coaInstallEvt = null; coaInstallPaint_();
-  showScanResult({ kind: "success", title: "App Installed", msg: "The scanner is now on this device. Open it from the home screen, the desktop or the Start menu.", keep: true });
+  showScanResult({ kind: "success", title: "App Installed", msg: "The scanner is now on this device. Open it from the home screen, the desktop or the Start menu.", keep: true, sound: false });
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* the browser decides */ }
 });
 async function coaInstallClick_() {
@@ -119,7 +124,7 @@ async function coaInstallClick_() {
     try { evt.prompt(); await evt.userChoice; } catch (e) { /* closed */ }
     return;
   }
-  if (coaIos_()) showScanResult({ kind: "info", title: "Install on iPhone or iPad", msg: "Tap the <b>Share</b> button in Safari, then choose <b>Add to Home Screen</b>.", keep: true });
+  if (coaIos_()) showScanResult({ kind: "info", title: "Install on iPhone or iPad", msg: "Tap the <b>Share</b> button in Safari, then choose <b>Add to Home Screen</b>.", keep: true, sound: false });
 }
 
 // Local Audio Elements & Status Badge
@@ -134,7 +139,35 @@ let resultDisplayTimeout = null;
 let isSyncing = false;
 
 // Initialize Offline Queue on startup
-let offlineQueue = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || "[]");
+function coaNewLid_() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }   // a scan's id on THIS device (never sent)
+let offlineQueue = (function () {
+  let q = []; try { q = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || "[]"); } catch (e) { q = []; }
+  if (!Array.isArray(q)) q = [];
+  q = q.filter(it => it && typeof it === "object" && typeof it.id === "string");
+  let changed = false;
+  q.forEach(it => { if (!it.lid) { it.lid = coaNewLid_(); changed = true; } });   // scans saved by an older version
+  if (changed) { try { localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(q)); } catch (e) { /* kept in memory */ } }
+  return q;
+})();
+// the queue written to this device; false when the device has no room left
+function coaQueueSave_() {
+  try { if (offlineQueue.length) localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); else localStorage.removeItem(QUEUE_STORAGE_KEY); return true; }
+  catch (e) { return false; }
+}
+let coaServerFail = false, coaLastSync = 0, coaSyncFailShown = false;
+try { coaLastSync = Number(localStorage.getItem(COA_LASTSYNC_KEY)) || 0; } catch (e) { coaLastSync = 0; }
+// the server answered a scan: the last synchronization time moves, and the server counts as reachable
+function coaMarkSync_() {
+  coaLastSync = Date.now(); coaServerFail = false;
+  try { localStorage.setItem(COA_LASTSYNC_KEY, String(coaLastSync)); } catch (e) { /* this session only */ }
+}
+// what happened to scans that were saved on the device (numbers only, no names), newest first, the last 100
+function coaSyncLogAdd_(e) {
+  let log = []; try { log = JSON.parse(localStorage.getItem(COA_SYNC_LOG_KEY) || "[]"); if (!Array.isArray(log)) log = []; } catch (x) { log = []; }
+  log.unshift({ t: Date.now(), lid: e.lid || "", id: String(e.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1").slice(0, 20), outcome: e.outcome, msg: String(e.msg || "").slice(0, 120) });
+  try { localStorage.setItem(COA_SYNC_LOG_KEY, JSON.stringify(log.slice(0, 100))); } catch (x) { /* not kept */ }
+}
+
 
 // Network Status Listeners
 window.addEventListener("online", syncOfflineQueue);
@@ -166,11 +199,13 @@ function coaSubmit_(decodedText, source) {
     if (scannedId.includes("&")) scannedId = scannedId.split("&")[0];
     scannedId = scannedId.trim();
   }
+  if (!COA_ID_OK.test(scannedId)) { coaUnknownQr_(); return; }          // not a participant code (a web address, a long text): nothing is sent or saved
 
   const scanData = {
+    lid: coaNewLid_(),                                                    // on this device only (not sent)
     id: scannedId,
     timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
-    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : ""), // Metadata for audit log
+    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : source === "typed" ? " [typed code]" : ""), // Metadata for audit log
     station: coaStation,                                                  // the name of this scanner station (kept with a scan saved offline)
     mode: coaGate ? "break" : ""                                          // Breaks mode: Out / Back at the gate, not the log-in / log-out
   };
@@ -194,12 +229,16 @@ function coaSubmit_(decodedText, source) {
     saveToOfflineQueue(scanData);
   }
 }
+// a QR code that is not a participant code: said at once, never sent to the server and never kept in the queue
+function coaUnknownQr_() {
+  showScanResult({ kind: "error", state: "unknown", msg: "The QR code is not a participant code.", recent: true });
+}
 // the name at once, while the sheet records the scan
 function coaShowPending_(p) {
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   const nm = document.createElement("b"); nm.textContent = p.name;
   coaSetStatus_("busy", "Recording\u2026", nm.outerHTML);
-  coaSetPerson_({ id: p.id, name: p.name, office: p.office }, new Date());
+  coaSetPerson_({ id: p.id, name: p.name, office: p.office }, new Date(), "busy");
   coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), 20000);   // if the sheet never answers
 }
 // test mode without internet: nothing is kept (a test scan must never be sent later as a real one)
@@ -240,6 +279,7 @@ function sendScanToBackend(scanData) {
         else playError(data.message || "Your attendance could not be looked up.", { title: "My Attendance" });
         return;
       }
+      coaMarkSync_(); updateNetworkUI();                                  // the server answered: this is the "last synchronization"
       const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
       if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
       if (data.status === "success") {
@@ -253,84 +293,130 @@ function sendScanToBackend(scanData) {
           if (!mine || (data.person.name && mine.n && mine.n !== data.person.name && !data.short)) coaRosterRefresh_();
         }
       } else {
-        const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true };
+        const o = { person: data.person || coaRosterFind_(scanData.id) || { id: scanData.id }, recent: true, code: data.code };
         if (older) showScanResult(Object.assign({ kind: "error", msg: data.message || "Scan not recorded", quiet: true }, o)); else playError(data.message || "ID Not Found or Cooldown Active", o);
       }
     })
     .catch(err => {
       if (scanData.mode === "lookup") { playError("Your attendance could not be looked up (no connection). Please try again.", { title: "My Attendance" }); return; }
       console.warn("Network request failed. Saving scan to offline queue.", err);
+      coaServerFail = navigator.onLine; updateNetworkUI();
       if (COA_TEST) coaTestOffline_(scanData); else saveToOfflineQueue(scanData);
     });
 }
 
 function saveToOfflineQueue(scanData) {
+  scanData.tries = 0;
   offlineQueue.push(scanData);
-  localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
-  
-  playSuccess("No internet right now: the scan is kept on this device and sent when the connection returns.", { kind: "warn", title: "Saved Offline", person: coaRosterFind_(scanData.id) || { id: scanData.id }, recent: "offline" });
+  if (!coaQueueSave_()) {                                                  // the device has no room: say so, never pretend it was saved
+    offlineQueue.pop();
+    showScanResult({ kind: "error", state: "error", title: "Could Not Save the Scan", msg: "This device has no room left to keep the scan. Do not close the page. Ask a coordinator to save the unsent scans to a file, or free some space.", person: { id: scanData.id }, recent: true });
+    return;
+  }
+  // A scan kept only on this device is NOT a confirmed attendance record: its own state, color, icon, sound and words say so.
+  showScanResult({ kind: "local", state: "saved", person: coaRosterFind_(scanData.id) || { id: scanData.id }, recent: "offline", lid: scanData.lid });
   updateNetworkUI();
 }
 
 // Sends queued scans one at a time, oldest first.
 // Each scan is removed from the queue only after the server has answered it,
 // so a dropped connection never loses or duplicates scans.
-async function syncOfflineQueue() {
+// opts.manual: the "Sync Now" button (the result is always shown).
+async function syncOfflineQueue(opts) {
+  opts = opts && typeof opts === "object" && !(typeof Event !== "undefined" && opts instanceof Event) ? opts : {};
   if (COA_PREVIEW) return;
   updateNetworkUI();
 
-  if (isSyncing || !navigator.onLine || offlineQueue.length === 0) return;
+  if (isSyncing || !navigator.onLine || offlineQueue.length === 0) {
+    if (opts.manual) {
+      if (isSyncing) coaSyncFeedback_({ kind: "info", state: "pending", msg: "Sending is already in progress." }, true);
+      else if (!navigator.onLine) coaSyncFeedback_({ kind: "warn", state: "warn", title: "No Connection", msg: "There is no internet connection. The scans stay on this device and are sent when it returns." }, true);
+      else coaSyncFeedback_({ kind: "success", state: "synced", msg: "Nothing is waiting: every scan on this device has been sent." }, true);
+    }
+    return;
+  }
   isSyncing = true;
+  updateNetworkUI();
 
   let synced = 0;
   let skipped = 0;
+  let failure = null;
 
   try {
     while (offlineQueue.length > 0) {
       const item = offlineQueue[0];
+      let result;
+      try {
+        const response = await fetch(SCRIPT_URL, {
+          method: "POST",
+          mode: "cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: buildPayload(item)
+        });
+        if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
 
-      const response = await fetch(SCRIPT_URL, {
-        method: "POST",
-        mode: "cors",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: buildPayload(item)
-      });
-      if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
+        result = await response.json();
+        const msg = result.message || "";
 
-      const result = await response.json();
+        // Final answers: logged, already logged, or ID not in Masterlist.
+        // Anything else (bad key, missing sheet, server error) keeps the scan queued.
+        const isFinal =
+          result.status === "success" ||
+          msg.includes("Already Logged") ||
+          msg.includes("ID Not Found");
+        if (!isFinal) throw new Error(msg || "Unexpected server response");
+      } catch (err) {
+        // remember why this scan is still waiting (shown in Coordinator Tools > Synchronization Review)
+        const net = err instanceof TypeError || /failed to fetch|network|load failed/i.test(String(err && err.message));
+        item.tries = (item.tries || 0) + 1; item.lastTry = Date.now(); item.net = net;
+        item.lastError = net ? "The server could not be reached." : coaPlain_(String(err && err.message || err)).slice(0, 160);
+        coaQueueSave_();
+        throw err;
+      }
+
       const msg = result.message || "";
-
-      // Final answers: logged, already logged, or ID not in Masterlist.
-      // Anything else (bad key, missing sheet, server error) keeps the scan queued.
-      const isFinal =
-        result.status === "success" ||
-        msg.includes("Already Logged") ||
-        msg.includes("ID Not Found");
-      if (!isFinal) throw new Error(msg || "Unexpected server response");
-
-      if (result.status === "success") synced++; else skipped++;
+      const ok = result.status === "success";
+      if (ok) synced++; else skipped++;
+      coaSyncLogAdd_({ lid: item.lid, id: item.id, outcome: ok ? "confirmed" : "skipped", msg: ok ? "" : coaPlain_(msg) });
+      coaRecentConfirm_(item.lid, ok ? "ok" : /already logged/i.test(msg) ? "dup" : "error", ok ? "Sent to the server" : coaPlain_(msg).slice(0, 40));
 
       offlineQueue.shift();
-      if (offlineQueue.length > 0) {
-        localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
-      } else {
-        localStorage.removeItem(QUEUE_STORAGE_KEY);
-      }
+      coaQueueSave_();
+      coaMarkSync_();
       updateNetworkUI();
     }
 
+    coaSyncFailShown = false;
+    const s1 = n => n + " scan" + (n === 1 ? "" : "s");
     if (skipped === 0) {
-      playSuccess(`All ${synced} scan(s) saved on this device were sent to the sheet.`, { title: "Back Online", keep: true });
+      coaSyncFeedback_({ kind: "success", state: "synced", msg: `All ${s1(synced)} saved on this device ${synced === 1 ? "was" : "were"} sent and confirmed by the server.`, keep: true }, opts.manual);
     } else {
-      playSuccess(`${synced} scan(s) saved on this device were sent. ${skipped} skipped (already logged or not in the Masterlist).`, { title: "Back Online", keep: true });
+      coaSyncFeedback_({ kind: "success", state: "synced", msg: `${s1(synced)} saved on this device ${synced === 1 ? "was" : "were"} confirmed. ${skipped} skipped by the server (already logged or not in the Masterlist). See Coordinator Tools > Synchronization Review.`, keep: true }, opts.manual);
     }
     refreshAttendanceCount();
   } catch (err) {
     console.error("Failed to sync offline queue:", err);
+    failure = err;
   } finally {
     isSyncing = false;
     updateNetworkUI();
   }
+  if (failure) {
+    coaServerFail = failure instanceof TypeError;
+    updateNetworkUI();
+    if (!coaSyncFailShown || opts.manual) {                                // once for each run of failures, not at every retry
+      coaSyncFailShown = true;
+      const left = offlineQueue.length, why = offlineQueue[0] && offlineQueue[0].lastError ? offlineQueue[0].lastError : "The scans could not be sent.";
+      coaSyncFeedback_({ kind: "error", state: "syncfail", msg: why + " " + left + " scan" + (left === 1 ? "" : "s") + " still waiting on this device.", keep: true }, opts.manual);
+    }
+  }
+}
+// A synchronization message goes on the big card only when the card is idle (or the coordinator pressed Sync Now),
+// so it never covers a participant's result at the door. It always updates the status chips and the screen reader.
+function coaSyncFeedback_(o, force) {
+  const card = coaEl("scan-status");
+  if (force || (card && card.classList.contains("idle"))) { showScanResult(o); return; }
+  coaSay_(coaPlain_((COA_STATES[o.state] || {}).title + ". " + o.msg), o.state === "syncfail");
 }
 
 // ====================================================
@@ -338,21 +424,9 @@ async function syncOfflineQueue() {
 // ====================================================
 
 let COA_SOUND = true;                                               // the console can turn the scan sounds off
-function playSuccess(msg, o) {
-  if (successAudio && COA_SOUND) {
-    successAudio.currentTime = 0;
-    successAudio.play().catch(() => {});
-  }
-  showScanResult(Object.assign({ kind: "success", msg: msg }, o || {}));
-}
-
-function playError(msg, o) {
-  if (errorAudio && COA_SOUND) {
-    errorAudio.currentTime = 0;
-    errorAudio.play().catch(() => {});
-  }
-  showScanResult(Object.assign({ kind: "error", msg: msg }, o || {}));
-}
+// sound is played by showScanResult from the state of the result (feedback.js)
+function playSuccess(msg, o) { showScanResult(Object.assign({ kind: "success", msg: msg }, o || {})); }
+function playError(msg, o) { showScanResult(Object.assign({ kind: "error", msg: msg }, o || {})); }
 
 // ---- the result of a scan on the left of the screen: the colored card (what happened) and the participant's details
 const COA_IDLE = { title: "Ready to Scan", msg: "Show the QR code to the camera." };
@@ -365,84 +439,139 @@ function coaSafeHtml_(html) {
 }
 function coaWhen_(d) {
   d = d || new Date();
-  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) + " • " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) + " • " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 // a title for the messages of the sheet that have none
 function coaTitleFor_(kind, msg) {
   const t = coaStrip_(msg);
   if (kind === "success") return "Attendance Recorded";
   if (/already logged/i.test(t)) return "Already Logged";
-  if (/not found|not in the masterlist/i.test(t)) return "Not in the Masterlist";
+  if (/not found|not in the masterlist/i.test(t)) return "Participant Not Registered";
   if (/not valid/i.test(t)) return "Invalid QR Code";
   if (/internet|connection/i.test(t)) return "Connection Problem";
   return kind === "warn" ? "Please Note" : "Scan Not Recorded";
 }
-function coaSetStatus_(kind, title, msgHtml) {
+// the card: kind (color family), title, the message (simple HTML), and the state (icon and badge)
+function coaSetStatus_(kind, title, msgHtml, state) {
   const card = coaEl("scan-status"); if (!card) return;
-  card.className = "status-card " + kind;
-  void card.offsetWidth; if (kind !== "idle") card.classList.add("pop");
+  const key = state && COA_STATES[state] ? state : (COA_KIND_STATE[kind] || "info"), st = COA_STATES[key];
+  card.className = "status-card " + st.kind;
+  card.setAttribute("data-state", key);
+  void card.offsetWidth; if (st.kind !== "idle") card.classList.add("pop");
+  const use = coaEl("st-use"); if (use) use.setAttribute("href", "#" + st.icon);
+  const badge = coaEl("st-badge"); if (badge) badge.textContent = st.badge;
   coaEl("st-title").textContent = title;
   coaEl("st-msg").innerHTML = msgHtml;
 }
-function coaSetPerson_(p, when) {
+// where in the training we are now: the session in progress, from the Course Agenda (Customize Scanner)
+function coaSessionText_() {
+  const now = coaMinNow_(), cur = COA_PROG.filter(x => x.s <= now && now < x.e).pop();
+  return cur ? cur.t : "No session listed";
+}
+function coaSetPerson_(p, when, state) {
   const nm = coaEl("pi-name"), of = coaEl("pi-office"), tm = coaEl("pi-time"); if (!nm) return;
+  const idEl = coaEl("pi-id"), stEl = coaEl("pi-status"), seEl = coaEl("pi-session");
   const box = document.querySelector(".pinfo"); if (box) box.classList.toggle("waiting", !p);   // waiting: the evaluation QR may show here (last day)
   if (!p) {
     nm.textContent = "Waiting for a scan"; nm.classList.add("waiting");
-    of.textContent = "The participant’s name and office appear here.";
-    tm.textContent = "—";
+    of.textContent = "—"; tm.textContent = "—";
+    if (idEl) idEl.textContent = "—"; if (stEl) stEl.textContent = "—"; if (seEl) seEl.textContent = "—";
     return;
   }
   nm.classList.remove("waiting");
   const shownId = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");        // "14-K7Q2" (QR with check code) is shown as 14
   nm.textContent = p.name || ("Participant No. " + (shownId || "?"));
-  of.textContent = p.office || (shownId ? "Participant No. " + shownId : "");
+  if (idEl) idEl.textContent = shownId || "—";
+  of.textContent = p.office || "—";
   tm.textContent = when ? coaWhen_(when) : coaWhen_();
+  const st = COA_STATES[state] || null;
+  if (stEl) stEl.textContent = st ? (st.status || st.title) : "Recorded";
+  if (seEl) seEl.textContent = coaSessionText_();
 }
-// o: { kind: success | error | warn | info, title, msg (simple HTML from the sheet), person: { id, name, office }, keep }
+// o: { kind: success | error | warn | info | local, state (see feedback.js), title, msg (simple HTML from the sheet),
+//      person: { id, name, office }, keep, quiet, recent, lid, sound: false }
 function showScanResult(o) {
-  let kind = o.kind === "info" ? "success" : (o.kind || "success");
+  o = o || {};
   let msg = String(o.msg || "");
-  if (o.late && typeof o.late === "object" && kind === "success") {            // the first scan of the day came after the log-in time and its grace period
-    kind = "warn";
-    o = Object.assign({}, o, { title: o.test ? "Test Scan \u2014 Late (Not Recorded)" : "Recorded \u2014 Late" });
-    msg += "<br><small>Arrived " + coaStrip_(o.late.at) + " \u2022 log-in time " + coaStrip_(o.late.start) + "</small>";
+  const rawKind = o.kind || "success";
+  let state = coaClassify_(rawKind, o.title, msg, o);
+  let title = o.title || "";
+  if (o.late && typeof o.late === "object" && (state === "success" || state === "late" || state === "test")) {     // the first scan of the day came after the log-in time and its grace period
+    state = o.test ? "test" : "late";
+    title = o.test ? "Test Scan — Late (Not Recorded)" : "Recorded — Late";
+    msg += "<br><small>Arrived " + coaStrip_(o.late.at) + " • log-in time " + coaStrip_(o.late.start) + "</small>";
     if (o.late.note) msg += "<br><b>" + coaStrip_(o.late.note) + "</b>";            // the coordinator's note for late arrivals
   }
-  if (o.test && kind === "success" && !o.title) o = Object.assign({}, o, { title: "Test Scan \u2014 Not Recorded" });   // test mode: checked, not recorded
-  if (o.quiet) { if (o.recent) coaRecentFromResult_(o, kind, msg); return; }       // the answer for an older scan: the newer name stays on screen
+  const S = COA_STATES[state];
+  if (!title) title = S.title;
+  if (o.quiet) { if (o.recent) coaRecentFromResult_(o, state, msg); coaLastOkNote_(o, state); return; }       // the answer for an older scan: the newer name stays on screen
   let person = o.person || null;
-  if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
+  if (person && !person.name && (state === "success" || state === "late")) {                     // an older sheet: the name is the bold part of the message
     const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
   }
-  coaSetStatus_(kind, o.title || coaTitleFor_(kind, msg), coaSafeHtml_(kind === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, "")) || "&nbsp;");
-  if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
-  else if (person && person.name) coaSetPerson_(person, null);
-  if (kind === "success" || o.late) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
-  if (o.recent) coaRecentFromResult_(o, kind, msg);                              // the recent scans list
+  // the words: the sheet's message, without the opening words that the title already says; the state's own help when there is none
+  let html = coaSafeHtml_(state === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, ""));
+  if (!coaStrip_(html) && S.help) html = S.help;
+  else if (S.help && ["unknown", "notreg", "wrongsem", "invalid", "camera"].indexOf(state) >= 0) html += "<br><small>" + S.help + "</small>";
+  coaSetStatus_(S.kind, title, html || "&nbsp;", state);
+  if (person && (person.name || person.id) && !coaIsErrorState_(state)) coaSetPerson_(person, person.when ? new Date(person.when) : null, state);
+  else if (person && person.name) coaSetPerson_(person, null, state);
+  if (o.sound !== false) coaPlay_(S.sound);                                                       // the sound of the state
+  if (state === "success" || state === "late") coaSpeak_(msg);                                    // read the greeting aloud (when turned on)
+  coaSayResult_(state, title, person, html);                                                      // for screen readers
+  coaLastOkNote_(o, state, person);
+  if (o.recent) coaRecentFromResult_(o, state, msg);                                              // the recent scans list
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
+  if (o.persist || state === "camera") return;                                                    // stays until the problem is gone
   const showMs = o.keep ? Math.max(8000, COA_RESULT_MS) : COA_RESULT_MS;        // how long a result stays (Customize Scanner: 3, 5 or 10 seconds)
   coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), showMs);
   coaPersonTimer = setTimeout(() => coaSetPerson_(null), showMs + 10000);   // the name stays a little longer, then the card is cleared
 }
-function coaRecentFromResult_(o, kind, msg) {
-  {
-    const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
-    const status = o.test ? "test" : o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
-    const note = status === "test" ? "Test, not recorded" : status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
-    const invalid = status === "error" && /not valid/i.test(coaStrip_(msg));
-    coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
-  }
+// the latest scan that the SERVER confirmed as a new attendance (not a duplicate, not a test, not saved on the device)
+const COA_LASTOK_KEY = "coaLastOk";
+let coaLastOk = null;
+function coaLastOkLoad_() {
+  try { const v = JSON.parse(localStorage.getItem(COA_LASTOK_KEY) || "null"); coaLastOk = v && v.day === new Date().toDateString() ? v : null; } catch (e) { coaLastOk = null; }
+  coaLastOkPaint_();
+}
+function coaLastOkNote_(o, state, person) {
+  if ((state !== "success" && state !== "late") || !(o.recent || person || o.person)) return;
+  const p = person || o.person || {};
+  coaLastOk = { day: new Date().toDateString(), t: Date.now(), name: String(p.name || (p.id ? "No. " + String(p.id).replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1") : "")).slice(0, 80) };
+  try { localStorage.setItem(COA_LASTOK_KEY, JSON.stringify(coaLastOk)); } catch (e) { /* this session only */ }
+  coaLastOkPaint_();
+}
+function coaLastOkPaint_() {
+  const el = coaEl("pi-lastok"); if (!el) return;
+  el.textContent = coaLastOk ? new Date(coaLastOk.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" }) + (coaLastOk.name ? " • " + coaLastOk.name : "") : "None yet today";
+}
+// the line in the recent scans list for this result (see coaRecentAdd_)
+function coaRecentFromResult_(o, state, msg) {
+  const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
+  const status = state === "test" ? "test" : (o.recent === "offline" || state === "saved") ? "offline" : state === "duplicate" ? "dup" : coaIsErrorState_(state) ? "error" : state === "late" ? "late" : "ok";
+  const label = { test: "Test, not recorded", offline: "Waiting to be sent", dup: "Already logged", error: (COA_STATES[state] || {}).title || "Not recorded", late: "Late", ok: "" }[status];
+  const generic = state === "invalid" ? "Invalid QR Code" : state === "unknown" ? "Unknown QR Code" : state === "wrongsem" ? "Wrong Seminar" : "";
+  coaRecentAdd_({ name: p.name || generic || (sid ? "No. " + sid : "Unknown code"), status: status, note: (status === "ok" && typeof o.recent === "string" && o.recent !== "offline") ? o.recent : label, lid: o.lid || "" });
 }
 // kept for older code that still calls it
 function displayResultOnScreen(msg, textClass) { showScanResult({ kind: String(textClass).indexOf("success") >= 0 ? "success" : "error", msg: msg }); }
 
+// the connection chip (and, through coaStatusPaint_ in ui.js, the sync chip, the counters and the status bar)
+function coaNetPaint_(cls, text, icon) {
+  if (!queueBadge) return;
+  queueBadge.className = "chip net-pill " + cls;
+  queueBadge.textContent = "";
+  const sp = document.createElement("span"); sp.textContent = text;
+  queueBadge.append(coaIconEl_(icon), sp);
+}
 function updateNetworkUI() {
   if (!queueBadge) return;
-  const set = (cls, text) => { queueBadge.className = "net-pill " + cls; queueBadge.innerHTML = "<i></i><span></span>"; queueBadge.lastChild.textContent = text; };
-  if (!navigator.onLine) set("offline", offlineQueue.length ? "Offline • " + offlineQueue.length + " saved" : "Offline");
-  else if (offlineQueue.length > 0) set("syncing", "Sending " + offlineQueue.length + "...");
-  else set("online", "Online");
+  const n = offlineQueue.length;
+  if (!navigator.onLine) coaNetPaint_("offline", n ? "Offline • " + n + " Saved" : "Offline", "i-wifi-off");
+  else if (isSyncing) coaNetPaint_("syncing", "Sending " + n + "…", "i-sync");
+  else if (coaServerFail) coaNetPaint_("offline", "Server Not Reachable", "i-wifi-off");
+  else coaNetPaint_("online", "Online", "i-wifi");
+  if (typeof coaStatusPaint_ === "function") coaStatusPaint_();
 }
 
 // What the sheet sends (the look, the title, the log-in times and the numbers), shown on the page
@@ -450,12 +579,13 @@ function coaApplySheet_(data, fromMemory) {
   if (!data || typeof data !== "object") return;
   if ("theme" in data) applyScannerTheme(data.theme);
   const titleEl = coaEl("event-title");
-  if (titleEl) { const tt = String(data.title || "").trim() || "Seminar Attendance Scanner"; if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
+  if (titleEl) { const tt = String(data.title || "").trim() || String(COA_CFG.appName || "Training Attendance Scanner"); if (titleEl.textContent !== tt) titleEl.textContent = tt; document.title = tt; }
   // the log-in / log-out times set on the Home page, under "Ready to Scan"
   const sched = typeof data.schedule === "string" ? data.schedule.replace(/[<>&]/g, "").slice(0, 120) : "";
   COA_IDLE.msg = "Show the QR code to the camera." + (sched ? "<br><small>" + sched + "</small>" : "");
   const card = coaEl("scan-status");
   if (card && card.classList.contains("idle")) coaEl("st-msg").innerHTML = COA_IDLE.msg;
+  if (typeof coaHeaderPaint_ === "function") coaHeaderPaint_();
   if (!fromMemory && typeof data.present === "number" && typeof data.total === "number") {
     coaEl("counter-present").textContent = data.present;
     coaEl("counter-total").textContent = data.total;
@@ -468,6 +598,7 @@ function coaApplySheet_(data, fromMemory) {
   COA_TEST = today && data.testMode === true;
   coaBreaksSet_(today && data.breaks && typeof data.breaks === "object" ? data.breaks : null);
   coaExtrasTick_();
+  if (typeof coaHeaderPaint_ === "function") coaHeaderPaint_();
 }
 
 // ---- NOW AND NEXT (today's sessions from the Course Agenda), THE EVALUATION QR (last day) and TEST MODE
@@ -510,36 +641,6 @@ function coaExtrasTick_() {
 }
 setInterval(coaExtrasTick_, 30000);
 
-// ---- FIT THE SCREEN (laptops, monitors, projectors): nothing may be cut off or need scrolling. When something does not fit,
-// the less important lines are hidden one step at a time (style.css: body.fit1 ... fit6). Phones keep scrolling.
-const COA_FIT_STEPS = ["fit1", "fit2", "fit3", "fit4", "fit5", "fit6"];
-let coaFitQueued = false;
-function coaFits_() {
-  const H = window.innerHeight, de = document.documentElement;
-  if (de.scrollHeight > H + 1) return false;
-  for (const sel of [".col-left", ".pinfo .panel-b", ".scan-panel"]) { const e = document.querySelector(sel); if (e && e.scrollHeight > e.clientHeight + 1) return false; }
-  const st = document.querySelector(".stats"); if (st && st.getBoundingClientRect().bottom > H) return false;
-  return true;
-}
-function coaFit_() {
-  coaFitQueued = false;
-  const b = document.body; if (!b) return;
-  COA_FIT_STEPS.forEach(c => b.classList.remove(c));
-  if (!window.matchMedia("(min-width: 901px), (min-width: 760px) and (orientation: landscape) and (min-height: 440px)").matches) { if (coaFitObs) coaFitObs.takeRecords(); return; }   // phones and small tablets scroll
-  for (let i = 0; i < COA_FIT_STEPS.length && !coaFits_(); i++) b.classList.add(COA_FIT_STEPS[i]);
-  if (coaFitObs) coaFitObs.takeRecords();                                             // its own changes do not start it again
-}
-function coaFitSoon_() { if (coaFitQueued) return; coaFitQueued = true; requestAnimationFrame(() => requestAnimationFrame(coaFit_)); }
-window.addEventListener("resize", coaFitSoon_);
-let coaFitObs = null;
-try {
-  coaFitObs = new MutationObserver(recs => {                                        // the clock ticking does not count
-    if (recs.some(r => { const el = r.target.nodeType === 1 ? r.target : r.target.parentElement; return !(el && el.closest && el.closest("#digital-clock, #digital-date")); })) coaFitSoon_();
-  });
-  coaFitObs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "src"], characterData: true });
-} catch (e) { /* fits on resize */ }
-document.addEventListener("DOMContentLoaded", coaFitSoon_);
-
 // ---- OFFLINE MODE: the browser keeps its own copy of the page (sw.js), and this device remembers the last look,
 // title, log-in times and logos, so the scanner opens and looks right even without internet
 const COA_LAST_KEY = "coaLastSheet", COA_ASSET_KEY = "coaLastAssets";
@@ -567,53 +668,61 @@ async function refreshAttendanceCount() {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
     const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now(), { redirect: "follow" });
     const data = await res.json();
+    if (coaServerFail) { coaServerFail = false; updateNetworkUI(); }
     coaApplySheet_(data);
     try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: SCRIPT_URL, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total, program: data.program, evalQr: data.evalQr, testMode: data.testMode } })); } catch (eS) { /* not kept */ }
   } catch (err) {
     console.warn("Could not refresh the attendance numbers:", err);
+    if (!coaServerFail && navigator.onLine) { coaServerFail = true; updateNetworkUI(); }
     const titleEl = coaEl("event-title");
-    if (titleEl && /^Loading/.test(titleEl.textContent)) titleEl.textContent = "Seminar Attendance Scanner";
+    if (titleEl && /^Loading/.test(titleEl.textContent)) titleEl.textContent = String(COA_CFG.appName || "Training Attendance Scanner");
   }
 }
 
 // ---- RECENT SCANS on this device (kept for today, also after a reload)
+// Each line says what the scan is IN WORDS and whether the server confirmed it:
+//   ok / late / dup = confirmed by the server, offline = saved on this device only, error = not recorded, test = not recorded
 const COA_RECENT_KEY = "coaRecentScans";
 let coaRecent = [];
 function coaRecentLoad_() {
   try { const v = JSON.parse(localStorage.getItem(COA_RECENT_KEY) || "{}"); coaRecent = v && v.day === new Date().toDateString() && Array.isArray(v.list) ? v.list : []; } catch (e) { coaRecent = []; }
   coaRecentRender_();
 }
+function coaRecentSave_() { try { localStorage.setItem(COA_RECENT_KEY, JSON.stringify({ day: new Date().toDateString(), list: coaRecent })); } catch (err) { /* kept until the page closes */ } }
 function coaRecentAdd_(e) {
-  coaRecent.unshift({ name: String(e.name || "").slice(0, 120), status: e.status, note: String(e.note || "").slice(0, 40), t: Date.now() });
+  coaRecent.unshift({ name: String(e.name || "").slice(0, 120), status: e.status, note: String(e.note || "").slice(0, 40), t: Date.now(), lid: String(e.lid || "") });
   coaRecent = coaRecent.slice(0, 20);
-  try { localStorage.setItem(COA_RECENT_KEY, JSON.stringify({ day: new Date().toDateString(), list: coaRecent })); } catch (err) { /* kept until the page closes */ }
+  coaRecentSave_();
   coaRecentRender_();
 }
-function coaRecentItem_(e, withNote) {                                         // built with textContent: names are never read as HTML
-  const li = document.createElement("li"), dot = document.createElement("i"), nm = document.createElement("span"), tm = document.createElement("span");
-  dot.className = "r-dot " + e.status; nm.className = "r-name"; nm.textContent = e.name; tm.className = "r-time";
-  tm.textContent = new Date(e.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  li.title = e.name + (e.note ? " \u2014 " + e.note : "");
-  li.append(dot, nm);
-  if (withNote && e.note) { const n = document.createElement("span"); n.className = "r-note"; n.textContent = e.note; li.append(n); }
-  li.append(tm);
+// a scan that was saved on the device has now been answered by the server: its line changes from "Saved on Device" to the answer
+function coaRecentConfirm_(lid, status, note) {
+  if (!lid) return;
+  const e = coaRecent.filter(x => x.lid === lid)[0]; if (!e) return;
+  e.status = status; e.note = String(note || "").slice(0, 40); e.confirmedAt = Date.now();
+  coaRecentSave_(); coaRecentRender_();
+}
+const COA_RECENT_ICON = { ok: "i-check", late: "i-late", dup: "i-repeat", error: "i-x-circle", offline: "i-device", test: "i-info" };
+const COA_RECENT_BADGE = { ok: "Confirmed", late: "Confirmed", dup: "Confirmed", error: "Not Recorded", offline: "Saved on Device", test: "Test" };
+function coaRecentItem_(e) {                                                   // built with textContent: names are never read as HTML
+  const st = COA_RECENT_ICON[e.status] ? e.status : "ok";
+  const li = document.createElement("li"), ic = document.createElement("span"), nm = document.createElement("span"), tm = document.createElement("span"), bd = document.createElement("span");
+  li.className = "r-" + st;
+  ic.className = "r-ic"; ic.appendChild(coaIconEl_(COA_RECENT_ICON[st]));
+  nm.className = "r-name"; nm.textContent = e.name;
+  bd.className = "r-badge"; bd.textContent = COA_RECENT_BADGE[st];
+  tm.className = "r-time"; tm.textContent = new Date(e.t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  li.title = e.name + " — " + COA_RECENT_BADGE[st] + (e.note ? " — " + e.note : "");
+  li.append(ic, nm, bd, tm);
+  if (e.note) { const n = document.createElement("span"); n.className = "r-note"; n.textContent = e.note; li.append(n); }
   return li;
 }
 function coaRecentRender_() {
-  const chips = coaEl("recent-chips"), strip = coaEl("recent-strip"), list = coaEl("hh-recent"), cam = coaEl("cam-recent");
-  document.body.classList.toggle("coa-has-camrecent", !!cam);
-  if (cam) {
-    cam.innerHTML = "";
-    if (!coaRecent.length) { const li = document.createElement("li"); li.className = "r-empty"; li.textContent = "No scans yet today."; cam.appendChild(li); }
-    coaRecent.slice(0, 6).forEach(e => cam.appendChild(coaRecentItem_(e, true)));
-  }
-  if (chips) { chips.innerHTML = ""; coaRecent.slice(0, 5).forEach(e => chips.appendChild(coaRecentItem_(e, false))); }
-  if (strip) strip.hidden = !coaRecent.length;
-  if (list) {
-    list.innerHTML = "";
-    if (!coaRecent.length) { const li = document.createElement("li"); li.className = "r-empty"; li.textContent = "No scans yet today."; list.appendChild(li); }
-    coaRecent.slice(0, 10).forEach(e => list.appendChild(coaRecentItem_(e, true)));
-  }
+  const list = coaEl("cam-recent");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!coaRecent.length) { const li = document.createElement("li"); li.className = "r-empty"; li.textContent = "No scans yet today."; list.appendChild(li); }
+  coaRecent.slice(0, 10).forEach(e => list.appendChild(coaRecentItem_(e)));
 }
 
 // ---- HANDHELD SCANNER (a USB or Bluetooth scanner gun works like a keyboard: it types the code very fast, then Enter)
@@ -654,7 +763,7 @@ function coaFocusState_() {
   box.classList.toggle("paused", !ok);
   coaEl("hh-title").textContent = ok ? "Ready" : "Paused \u2014 click here to continue scanning";
   coaEl("hh-msg").textContent = ok ? "Scan the participant\u2019s QR code with the handheld scanner." : "Another window is active, so the scanner\u2019s codes do not reach this page.";
-  coaCamStatus_(ok ? "ready" : "blocked", ok ? "Scanner ready" : "Click the page");
+  coaCamStatus_(ok ? "ready" : "blocked", ok ? "Scanner Ready" : "Click the Page");
 }
 window.addEventListener("focus", coaFocusState_);
 window.addEventListener("blur", coaFocusState_);
@@ -662,13 +771,13 @@ async function coaSetMode_(m) {
   coaMode = m === "handheld" ? "handheld" : "camera";
   try { localStorage.setItem(COA_MODE_KEY, coaMode); } catch (e) { /* this time only */ }
   document.body.classList.toggle("coa-handheld", coaMode === "handheld");
-  document.querySelectorAll(".mode-sw button").forEach(b => b.classList.toggle("on", b.getAttribute("data-m") === coaMode));
+  document.querySelectorAll(".mode-sw button").forEach(b => { const on = b.getAttribute("data-m") === coaMode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
   const view = document.querySelector(".scan-view"), hh = coaEl("hh-view"), hint = coaEl("scan-hint"), sel = coaEl("cam-select");
   if (view) view.hidden = coaMode === "handheld";
   if (hh) hh.hidden = coaMode !== "handheld";
   if (hint) hint.textContent = coaMode === "handheld" ? "Point the handheld scanner at the participant\u2019s QR code." : "Position the participant\u2019s QR code within the frame.";
   if (coaMode === "handheld") {
-    if (sel) sel.hidden = true;
+    if (sel) sel.hidden = true; { const w = coaEl("cam-select-wrap"); if (w) w.hidden = true; }
     const tb = coaEl("cam-torch"); if (tb) tb.hidden = true;
     try { if (coaReader && coaReader.isScanning) await coaReader.stop(); } catch (e) { /* already stopped */ }
     coaFocusState_();
@@ -683,7 +792,7 @@ let coaStation = "";
 try { coaStation = String(localStorage.getItem(COA_STATION_KEY) || "").slice(0, 40); } catch (e) { coaStation = ""; }
 function coaStationPaint_() {
   const b = coaEl("coa-station"); if (!b) return;
-  b.textContent = coaStation ? "Station: " + coaStation : "Set station";
+  const sp = b.querySelector("span"); (sp || b).textContent = coaStation ? "Station: " + coaStation : "Set Station";
   b.classList.toggle("set", !!coaStation);
 }
 function coaStationEdit_() {
@@ -712,7 +821,7 @@ function coaGateSet_(on, quiet) {
 function coaGatePaint_() {
   const btn = coaEl("coa-gate"), bar = coaEl("coa-gatebar"), out = coaEl("coa-out");
   const allowed = !!COA_BREAKS && !COA_PREVIEW;
-  if (btn) { btn.hidden = !allowed; btn.textContent = coaGate ? "Breaks: ON" : "Breaks"; btn.classList.toggle("set", coaGate); btn.setAttribute("aria-pressed", coaGate ? "true" : "false"); }
+  if (btn) { btn.hidden = !allowed; const sp = btn.querySelector("span"); (sp || btn).textContent = coaGate ? "Breaks: On" : "Breaks"; btn.classList.toggle("set", coaGate); btn.setAttribute("aria-pressed", coaGate ? "true" : "false"); }
   document.body.classList.toggle("coa-gate", allowed && coaGate);
   COA_IDLE.title = allowed && coaGate ? "Ready: Out / Back" : "Ready to Scan";
   const card = coaEl("scan-status"); if (card && card.classList.contains("idle")) coaEl("st-title").textContent = COA_IDLE.title;
@@ -725,7 +834,7 @@ function coaGatePaint_() {
   const paint = () => {
     const now = Date.now();
     out.innerHTML = "";
-    const h = document.createElement("span"); h.className = "out-h"; h.textContent = "Out now (" + list.length + ")"; out.appendChild(h);
+    const h = document.createElement("span"); h.className = "out-h"; h.textContent = "Out Now (" + list.length + ")"; out.appendChild(h);
     if (!list.length) { const n = document.createElement("span"); n.className = "out-none"; n.textContent = "Everyone is inside."; out.appendChild(n); return; }
     list.slice().sort((a, b) => String(a.at).localeCompare(String(b.at))).forEach(p => {
       const at = new Date(p.at), mins = Math.max(0, Math.floor((now - at.getTime()) / 60000));
@@ -849,6 +958,7 @@ function updateClockAndDate() {
   const now = new Date(), c = coaEl("digital-clock"), d = coaEl("digital-date");
   if (c) c.textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
   if (d) { const t = now.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" }); if (d.textContent !== t) d.textContent = t; }
+  if (typeof coaHeaderPaint_ === "function") coaHeaderPaint_();
 }
 
 // ====================================================
@@ -865,7 +975,9 @@ let manualParticipants = [];
 let manualSelected = null;
 let manualLockTimer = null;
 let manualBusy = false;
-let manualMode = "checkin";   // "checkin" or "void"
+let manualLockAt = 0;         // when the coordinator tools lock by themselves
+let manualReturnFocus = null; // the control that opened the window, so focus goes back to it
+let manualMode = "checkin";   // "checkin", "void" or "status" (participant search and logs)
 let voidSelected = null;      // the scan chosen for voiding
 
 function manualEl(id) {
@@ -885,15 +997,34 @@ async function postToBackend(payload) {
 }
 
 function manualShowStep(step) {
-  ["pin", "search", "confirm", "walkin", "voidlist", "voidconfirm", "status"].forEach(name => {
+  ["pin", "offline", "menu", "search", "confirm", "walkin", "voidlist", "voidconfirm", "status", "sync", "backup"].forEach(name => {
     manualEl("manual-step-" + name).hidden = (name !== step);
   });
+  const unlocked = !!manualPin && ["pin", "offline"].indexOf(step) < 0;
+  manualEl("cm-session").hidden = !unlocked;                              // while unlocked: who may do what, and the countdown to the lock
+  if (typeof coaCoordTick_ === "function") coaCoordTick_();
+  const focusId = { pin: "manual-pin", search: "manual-search", walkin: "wi-surname", menu: "cm-t-checkin", offline: "offline-export-json", sync: "tab-pending", backup: "bk-json" }[step];
+  if (focusId) setTimeout(() => { const f = manualEl(focusId); if (f && !manualEl("manual-overlay").hidden) f.focus(); }, 50);
+}
+function showManualMenu() {
+  manualSelected = null; setManualMode("checkin");
+  manualEl("manual-title").textContent = "Coordinator Tools";
+  manualShowStep("menu");
+  resetManualLockTimer();
+  if (typeof coaCoordMenuPaint_ === "function") coaCoordMenuPaint_();
 }
 
 function resetManualLockTimer() {
   clearTimeout(manualLockTimer);
+  manualLockAt = Date.now() + MANUAL_AUTO_LOCK_MS;
   manualLockTimer = setTimeout(lockManual, MANUAL_AUTO_LOCK_MS);
 }
+// the page was hidden (another tab, a locked screen) for a minute: the tools lock, so an unattended device is not left unlocked
+let manualHiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") manualHiddenAt = Date.now();
+  else if (manualPin && manualHiddenAt && Date.now() - manualHiddenAt > 60000) lockManual();
+});
 
 // Forget the code and the participant list; the next opening asks for the code again
 function lockManual() {
@@ -901,25 +1032,23 @@ function lockManual() {
   manualPin = null;
   manualParticipants = [];
   manualSelected = null;
-  if (manualOpen) showManualPinStep();
+  manualLockAt = 0;
+  manualEl("cm-session").hidden = true;
+  if (manualOpen) { setManualMode("checkin"); manualEl("manual-title").textContent = "Coordinator Tools"; showManualPinStep(); }
 }
 
 function showManualPinStep() {
   manualShowStep("pin");
   manualEl("manual-pin").value = "";
   manualEl("manual-pin-error").textContent = "";
-  setTimeout(() => manualEl("manual-pin").focus(), 50);
+  manualEl("pin-export-link").hidden = !offlineQueue.length;              // unsent scans can be saved to a file even without the code
 }
 
 function setManualMode(mode) {
   manualMode = mode;
-  const isVoid = mode === "void", isStatus = mode === "status", special = isVoid || isStatus;
-  manualEl("manual-title").textContent = isVoid ? "Void a wrong scan" : (isStatus ? "Logs of Today" : "Manual Check-in");
-  manualEl("manual-search").placeholder = isVoid ? "Search the participant whose scan is wrong..." : (isStatus ? "Search the participant to check..." : "Search name, number or office...");
-  manualEl("manual-walkin-btn").hidden = special;
-  manualEl("manual-void-btn").hidden = special;
-  manualEl("manual-status-btn").hidden = special;
-  manualEl("manual-mode-back").hidden = !special;
+  const isVoid = mode === "void", isStatus = mode === "status";
+  if (manualOpen && manualPin) manualEl("manual-title").textContent = isVoid ? "Void a Wrong Scan" : (isStatus ? "Participant Search and Logs" : "Manual Check-In");
+  manualEl("manual-search-label").textContent = isVoid ? "Search the participant whose scan is wrong" : (isStatus ? "Search the participant to check" : "Search by name, number or office");
 }
 
 function goToManualSearch() {
@@ -931,18 +1060,28 @@ function goToManualSearch() {
   setTimeout(() => manualEl("manual-search").focus(), 50);
 }
 
-function openManualModal() {
-  if (!navigator.onLine) {
-    playError("Manual check-in needs an internet connection.");
-    return;
-  }
+// where: "sync" or "backup" opens that screen (after unlocking when needed); the footer buttons use it
+let manualAfterUnlock = "";
+function openManualModal(where) {
+  where = typeof where === "string" ? where : "";
+  manualReturnFocus = document.activeElement;
   manualOpen = true;
   manualEl("manual-overlay").hidden = false;
   setManualMode("checkin");
+  manualEl("manual-title").textContent = "Coordinator Tools";
+  if (!navigator.onLine) {                                                 // the code is checked by the server: no internet, no unlocking
+    if (typeof coaOfflineStepPaint_ === "function") coaOfflineStepPaint_();
+    manualShowStep("offline");
+    return;
+  }
+  manualAfterUnlock = where;
   if (!manualPin) postToBackend({ action: "ping" }).catch(() => {});   // wakes the script while the code is being typed, so checking it is quick
 
   if (manualPin && manualParticipants.length > 0) {
-    goToManualSearch();       // still unlocked from a recent use
+    manualAfterUnlock = "";
+    if (where === "sync" && typeof coaSyncReviewOpen_ === "function") coaSyncReviewOpen_();
+    else if (where === "backup" && typeof coaBackupOpen_ === "function") coaBackupOpen_();
+    else showManualMenu();       // still unlocked from a recent use
   } else {
     showManualPinStep();
   }
@@ -951,7 +1090,10 @@ function openManualModal() {
 function closeManualModal() {
   manualOpen = false;
   coaInstantAsk = false;
+  manualAfterUnlock = "";
   manualEl("manual-overlay").hidden = true;
+  try { if (manualReturnFocus && manualReturnFocus.focus) manualReturnFocus.focus(); } catch (e) { /* the control is gone */ }
+  manualReturnFocus = null;
 }
 
 async function unlockManual() {
@@ -963,13 +1105,13 @@ async function unlockManual() {
 
   if (!pin) {
     errorEl.textContent = "Please enter the security code.";
+    manualEl("manual-pin").focus();
     return;
   }
 
   manualBusy = true;
   unlockBtn.disabled = true;
   unlockBtn.textContent = "Checking...";
-  errorEl.textContent = "";
   errorEl.textContent = "";
 
   try {
@@ -983,7 +1125,13 @@ async function unlockManual() {
       if (fromInstant) {
         closeManualModal();
         got.then(coaInstantResult_);
-      } else goToManualSearch();
+      } else {
+        const where = manualAfterUnlock; manualAfterUnlock = "";
+        resetManualLockTimer();
+        if (where === "sync" && typeof coaSyncReviewOpen_ === "function") coaSyncReviewOpen_();
+        else if (where === "backup" && typeof coaBackupOpen_ === "function") coaBackupOpen_();
+        else showManualMenu();
+      }
     } else {
       errorEl.textContent = result.message || "Incorrect security code.";
       manualEl("manual-pin").select();
@@ -1012,7 +1160,7 @@ function renderManualResults(query) {
 
   const tokens = query.toLowerCase().replace(/[.,]/g, " ").split(/\s+/).filter(Boolean);
   if (tokens.length === 0) {
-    addHint("Type a name, participant number or office.");
+    addHint(manualParticipants.length ? "Type a name, participant number or office." : "The participant list is empty.");
     return;
   }
 
@@ -1064,7 +1212,7 @@ async function confirmManual() {
 
   if (!navigator.onLine) {
     closeManualModal();
-    playError("Manual check-in needs an internet connection.");
+    playError("Manual check-in needs an internet connection.", { title: "No Connection" });
     return;
   }
 
@@ -1083,7 +1231,7 @@ async function confirmManual() {
 
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message, { title: result.test ? "Test Check-in \u2014 Not Recorded" : "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual", test: !!result.test });
+      playSuccess(result.message, { title: result.test ? "Test Check-In \u2014 Not Recorded" : "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual", test: !!result.test });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       // The code stopped being valid (changed or locked out): ask for it again
@@ -1140,19 +1288,19 @@ async function saveWalkIn() {
       if (result.participant) manualParticipants.push(result.participant);
       coaRosterRefresh_();
       closeManualModal();
-      playSuccess(result.message, { title: "Walk-in Checked In", person: result.person || result.participant, recent: "Walk-in" });
+      playSuccess(result.message, { title: "Walk-In Checked In", person: result.person || result.participant, recent: "Walk-in" });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       lockManual();
       manualEl("manual-pin-error").textContent = result.message || "Incorrect security code.";
     } else {
-      errorEl.innerHTML = result.message || "Could not add this participant.";
+      errorEl.textContent = coaPlain_(result.message || "Could not add this participant.");
     }
   } catch (err) {
     console.warn("Walk-in failed:", err);
     errorEl.textContent = "Connection problem. Nothing was saved. Please try again.";
   } finally {
-    manualBusy = false; btn.disabled = false; btn.textContent = "Add & check in";
+    manualBusy = false; btn.disabled = false; btn.textContent = "Add & Check In";
     resetManualLockTimer();
   }
 }
@@ -1257,7 +1405,7 @@ async function confirmVoid() {
     });
     if (result.status === "success") {
       closeManualModal();
-      playSuccess(result.message, { kind: "info", title: "Scan Voided" });
+      playSuccess(result.message, { kind: "success", title: "Scan Voided" });
       refreshAttendanceCount();
     } else if (result.code === "PIN") {
       lockManual();
@@ -1268,7 +1416,7 @@ async function confirmVoid() {
   } catch (err) {
     manualEl("void-error").textContent = "Connection problem. The scan was not voided. Please try again.";
   } finally {
-    manualBusy = false; btn.disabled = false; btn.textContent = "Void scan";
+    manualBusy = false; btn.disabled = false; btn.textContent = "Void Scan";
     resetManualLockTimer();
   }
 }
@@ -1277,7 +1425,7 @@ function initManualCheckin() {
   const openBtn = manualEl("manual-open-btn");
   if (!openBtn) return; // page without the manual check-in markup
 
-  openBtn.addEventListener("click", openManualModal);
+  openBtn.addEventListener("click", () => openManualModal());
   manualEl("manual-close").addEventListener("click", closeManualModal);
   manualEl("manual-overlay").addEventListener("click", e => {
     if (e.target.id === "manual-overlay") closeManualModal();
@@ -1292,21 +1440,32 @@ function initManualCheckin() {
   });
   manualEl("manual-back").addEventListener("click", () => {
     manualShowStep("search");
-    setTimeout(() => manualEl("manual-search").focus(), 50);
   });
   manualEl("manual-confirm").addEventListener("click", confirmManual);
-  manualEl("manual-walkin-btn").addEventListener("click", openWalkInForm);
-  manualEl("manual-void-btn").addEventListener("click", () => { setManualMode("void"); goToManualSearch(); });
-  manualEl("manual-status-btn").addEventListener("click", () => { setManualMode("status"); goToManualSearch(); });
+  manualEl("cm-t-checkin").addEventListener("click", () => { setManualMode("checkin"); goToManualSearch(); });
+  manualEl("cm-t-walkin").addEventListener("click", () => { manualEl("manual-title").textContent = "Walk-In Participant"; openWalkInForm(); });
+  manualEl("cm-t-search").addEventListener("click", () => { setManualMode("status"); goToManualSearch(); });
+  manualEl("cm-t-void").addEventListener("click", () => { setManualMode("void"); goToManualSearch(); });
+  manualEl("cm-t-sync").addEventListener("click", () => { if (typeof coaSyncReviewOpen_ === "function") coaSyncReviewOpen_(); });
+  manualEl("cm-t-backup").addEventListener("click", () => { if (typeof coaBackupOpen_ === "function") coaBackupOpen_(); });
   manualEl("status-back").addEventListener("click", goToManualSearch);
-  manualEl("manual-mode-back").addEventListener("click", () => { setManualMode("checkin"); goToManualSearch(); });
-  manualEl("wi-back").addEventListener("click", goToManualSearch);
+  manualEl("manual-mode-back").addEventListener("click", showManualMenu);
+  manualEl("wi-back").addEventListener("click", showManualMenu);
+  manualEl("cm-lock").addEventListener("click", () => { lockManual(); });
   manualEl("wi-save").addEventListener("click", saveWalkIn);
   manualEl("void-list-back").addEventListener("click", goToManualSearch);
   manualEl("void-back").addEventListener("click", () => manualShowStep("voidlist"));
   manualEl("void-confirm").addEventListener("click", confirmVoid);
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && manualOpen) closeManualModal();
+    else if (e.key === "Tab" && manualOpen) {                              // the window keeps the keyboard focus until it is closed
+      const box = manualEl("manual-overlay").querySelector(".manual-modal");
+      const f = Array.from(box.querySelectorAll("button, input, select, summary, [tabindex]:not([tabindex='-1'])")).filter(x => !x.disabled && x.offsetParent !== null);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    }
   });
 }
 
@@ -1317,14 +1476,17 @@ function initManualCheckin() {
 document.addEventListener("DOMContentLoaded", () => {
   if (COA_PREVIEW) { coaPreviewStart_(); return; }
   coaOfflineStart_();
+  applyScannerTheme(window.__coaTheme);                                        // the settings of js/config.js (logos, subtitle) even before the sheet has answered
+  coaLastOkLoad_();
   updateNetworkUI();
   if (coaEl("coa-install")) coaEl("coa-install").onclick = coaInstallClick_;
+  if (coaEl("coa-instant")) coaEl("coa-instant").setAttribute("aria-label", "Instant names");
   coaInstallPaint_();
 
   // If scans were left in the queue (e.g. page was closed while offline), send them now
   syncOfflineQueue();
 
-  // Manual check-in button & window
+  // Coordinator Tools button & window
   initManualCheckin();
 
   // The clock, then the numbers, the title and the look (now, then every 30 seconds)
@@ -1364,20 +1526,29 @@ const COA_HANDHELD = (function () { try { return window.matchMedia("(pointer: co
 const COA_FACING = COA_HANDHELD ? "environment" : "user";
 function coaCamStatus_(cls, text) {
   const el = coaEl("cam-status"); if (!el) return;
-  el.className = "cam-status " + cls; el.lastChild.textContent = text;
+  el.className = "chip cam-status " + cls; el.lastChild.textContent = text;
 }
-function coaCamMessage_(html, retry) {
+function coaCamMessage_(html, retry, title) {
   const box = coaEl("cam-msg"); if (!box) return;
-  if (!html) { box.hidden = true; box.innerHTML = ""; return; }
-  box.innerHTML = "<div>" + html + "</div>" + (retry ? '<button type="button">Try Again</button>' : "");
+  box.textContent = "";
+  if (!html) { box.hidden = true; return; }
+  const ic = document.createElement("div"); ic.className = "cm-ic"; ic.appendChild(coaIconEl_("i-cam-off"));
+  const t = document.createElement("b"); t.textContent = title || "Camera Unavailable";
+  const d = document.createElement("div"); d.innerHTML = html;               // the text is written in this file; an error's own words are cleaned first
+  box.append(ic, t, d);
+  if (retry) { const b = document.createElement("button"); b.type = "button"; b.textContent = "Try Again"; b.onclick = () => startCamera(); box.appendChild(b); }
   box.hidden = false;
-  const b = box.querySelector("button"); if (b) b.onclick = () => startCamera();
 }
 async function startCamera(cameraId) {
   if (coaCamBusy || coaMode === "handheld") return;
-  if (typeof Html5Qrcode === "undefined") { coaCamStatus_("blocked", "Camera not available"); coaCamMessage_("The QR reader could not be loaded. Check the internet connection, then reload the page.", false); return; }
+  if (typeof Html5Qrcode === "undefined") {
+    coaCamStatus_("blocked", "Camera Not Available");
+    coaCamMessage_("The QR reader could not be loaded. Check the internet connection, then reload the page.", false);
+    coaCameraState_("The QR reader could not be loaded.");
+    return;
+  }
   coaCamBusy = true;
-  coaCamStatus_("starting", "Starting the camera...");
+  coaCamStatus_("starting", "Starting the Camera...");
   coaCamMessage_("");
   try {
     if (!coaReader) coaReader = new Html5Qrcode("reader", { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
@@ -1389,15 +1560,26 @@ async function startCamera(cameraId) {
     catch (e1) { if (!want) throw e1; await coaReader.start({ facingMode: COA_FACING }, cfg, onScanSuccess, onScanError); }   // the saved camera is gone: the usual one
     if (coaMode === "handheld") { try { await coaReader.stop(); } catch (e) { /* stopped */ } return; }   // switched to Handheld while starting
     coaCamStatus_("ready", "Camera Ready");
+    if (typeof coaPermSet_ === "function") coaPermSet_("granted");
+    const card = coaEl("scan-status"); if (card && card.getAttribute("data-state") === "camera") coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg);   // the camera problem is over
     coaFillCameraList_();
     coaTorchSetup_();
   } catch (err) {
     const t = String(err && (err.name || err.message) || err);
     const blocked = /NotAllowed|Permission|denied/i.test(t), none = /NotFound|Requested device not found|OverconstrainedError/i.test(t);
-    coaCamStatus_("blocked", blocked ? "Camera blocked" : none ? "No camera found" : "Camera problem");
-    coaCamMessage_(blocked ? "The browser is not allowed to use the camera.<br>Click the camera icon in the address bar, choose <b>Allow</b>, then press Try again."
-      : none ? "No camera was found. Connect a webcam, then press Try again." : "The camera could not start (" + t.replace(/[<>&]/g, "") + ").<br>Close other apps that use the camera, then press Try again.", true);
+    coaCamStatus_("blocked", blocked ? "Camera Blocked" : none ? "No Camera Found" : "Camera Problem");
+    if (blocked && typeof coaPermSet_ === "function") coaPermSet_("denied");
+    const why = blocked ? "The browser is not allowed to use the camera."
+      : none ? "No camera was found on this device." : "The camera could not start (" + t.replace(/[<>&]/g, "") + ").";
+    coaCamMessage_(blocked ? "The browser is not allowed to use the camera.<br>Click the camera icon in the address bar, choose <b>Allow</b>, then press Try Again."
+      : none ? "No camera was found. Connect a webcam, then press Try Again." : "The camera could not start (" + t.replace(/[<>&]/g, "") + ").<br>Close other apps that use the camera, then press Try Again.", true,
+      blocked ? "Camera Blocked" : none ? "No Camera Found" : "Camera Unavailable");
+    coaCameraState_(why);
   } finally { coaCamBusy = false; }
+}
+// the camera cannot be used: the big card says so (and stays until the camera works), and the typed code still works
+function coaCameraState_(why) {
+  showScanResult({ kind: "error", state: "camera", msg: why, persist: true });
 }
 // the list of cameras (shown only when there is more than one), and the mirror look for a front camera
 async function coaFillCameraList_() {
@@ -1410,10 +1592,11 @@ async function coaFillCameraList_() {
   const back = cur ? /back|rear|environment/i.test(cur.label || "") : COA_HANDHELD;   // only a front camera is shown as a mirror
   if (rd) rd.classList.toggle("mirror", !back);
   if (!sel) return;
-  if (cams.length < 2) { sel.hidden = true; return; }
+  const wrap = coaEl("cam-select-wrap");
+  if (cams.length < 2) { sel.hidden = true; if (wrap) wrap.hidden = true; return; }
   sel.innerHTML = "";
   cams.forEach((c, i) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.label || ("Camera " + (i + 1)); if (c.id === active) o.selected = true; sel.appendChild(o); });
-  sel.hidden = false;
+  sel.hidden = false; if (wrap) wrap.hidden = false;
   sel.onchange = () => { try { localStorage.setItem(COA_CAM_KEY, sel.value); } catch (e) { /* not remembered */ } startCamera(sel.value); };
 }
 
@@ -1459,7 +1642,7 @@ function coaIsNight_(t) {
 function coaNightButton_(night) {
   let b = document.getElementById("coa-night-btn");
   if (!b) {
-    b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button";
+    b = document.createElement("button"); b.id = "coa-night-btn"; b.type = "button"; b.className = "tb-btn icon-only";
     b.onclick = function () {
       if (COA_PREVIEW) return;                                                   // the preview does not change this device's night setting
       const on = !document.body.classList.contains("coa-night");
@@ -1468,7 +1651,7 @@ function coaNightButton_(night) {
     };
     (document.getElementById("coa-night-slot") || document.body).appendChild(b);
   }
-  b.textContent = night ? "☀" : "☾"; b.title = night ? "Back to the day look" : "Night mode";
+  b.textContent = night ? "\u2600" : "\u263E"; b.title = night ? "Back to the day look" : "Night mode"; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", night ? "true" : "false");
 }
 function applyScannerTheme(t) {
   try {
@@ -1490,9 +1673,11 @@ function applyScannerTheme(t) {
       const el = document.getElementById(p[0]), slot = document.getElementById(p[1]); if (!el) return;
       const pv = COA_PREVIEW && COA_PV_LOGOS[p[0] === "logo-office" ? "office" : "agency"];
       const fromSheet = pv || (p[0] === "logo-office" ? COA_ASSETS.office : COA_ASSETS.agency);
-      const u = !ok || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
+      let u = !ok || t.logoMode === "off" ? "" : typeof t.assetRev === "string" ? fromSheet                 // the picture sent by the sheet
         : (typeof t[p[2]] === "string" && /^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(t[p[2]]) ? t[p[2]] : "");   // an older sheet: the Drive link
+      if (!u && !(ok && t.logoMode === "off")) u = coaCfgLogo_(p[0] === "logo-office" ? "office" : "agency");       // else the logo set in js/config.js (none by default)
       el.onerror = function () { el.hidden = true; el.removeAttribute("src"); if (slot) slot.hidden = true; };
+      { const alt = COA_CFG.logoAlt && COA_CFG.logoAlt[p[0] === "logo-office" ? "office" : "agency"]; if (typeof alt === "string" && alt) el.alt = alt.slice(0, 80); }
       if (u) { if (el.getAttribute("src") !== u) el.setAttribute("src", u); el.hidden = false; } else { el.hidden = true; el.removeAttribute("src"); }
       if (slot) slot.hidden = el.hidden;
     });
@@ -1508,12 +1693,10 @@ function applyScannerTheme(t) {
     // the line under the title, and what the public screen shows (Customize Scanner)
     const sub = document.querySelector(".hdr-sub");
     if (sub) {
-      if (!sub.dataset.orig) sub.dataset.orig = sub.innerHTML;                   // the line written in index.html
-      if (ok && typeof t.subtitle === "string" && t.showSubtitle !== undefined) {
-        const txt = t.subtitle.replace(/[\r\n]+/g, " ").slice(0, 120);
-        if (sub.textContent !== txt) sub.textContent = txt;
-        sub.hidden = t.showSubtitle === "off" || !txt;
-      } else { if (sub.innerHTML !== sub.dataset.orig) sub.innerHTML = sub.dataset.orig; sub.hidden = false; }
+      let txt = String(COA_CFG.subtitle || "").replace(/[\r\n]+/g, " ").slice(0, 120), show = !!txt;     // neutral by default: js/config.js
+      if (ok && typeof t.subtitle === "string" && t.showSubtitle !== undefined) { txt = t.subtitle.replace(/[\r\n]+/g, " ").slice(0, 120); show = t.showSubtitle !== "off" && !!txt; }
+      if (sub.textContent !== txt) sub.textContent = txt;
+      sub.hidden = !show;
     }
     document.body.classList.toggle("coa-no-counts", ok && t.showCounts === "off");
     document.body.classList.toggle("coa-no-prog", ok && t.showProgram === "off");             // Now and Next turned off
@@ -1526,7 +1709,8 @@ function applyScannerTheme(t) {
     // ---- colors and fonts
     const hex = (v, d) => (/^#[0-9a-fA-F]{6}$/.test(String(v || "")) ? String(v) : d);
     const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)).join(",");
-    const A = hex(t.accent, "#1e56c8"), D = hex(t.dark, "#0a2a66"), TB = hex(t.titleBg, "#0a2a66"), TT = hex(t.titleText, "#ffffff"), TN = hex(t.tint, "#eef3fa");
+    // colors chosen on the console are kept readable: text on the title bar, and white text on the accent and heading colors, must reach a 4.5 : 1 contrast
+    const TB = hex(t.titleBg, "#0a2a66"), TT = coaReadable_(hex(t.titleText, "#ffffff"), TB), A = coaDarkenFor_(hex(t.accent, "#1e56c8"), "#ffffff"), D = coaDarkenFor_(hex(t.dark, "#0a2a66"), "#ffffff"), TN = hex(t.tint, "#eef3fa");
     const TF = THEME_TITLE_FONTS.indexOf(t.titleFont) >= 0 ? t.titleFont : "Merriweather", XF = THEME_TEXT_FONTS.indexOf(t.textFont) >= 0 ? t.textFont : "Inter";
     const fam = [TF, XF].filter((f, i, a) => a.indexOf(f) === i && THEME_PRELOADED_FONTS.indexOf(f) < 0);
     let link = document.getElementById("coa-theme-font");
@@ -1542,6 +1726,28 @@ function applyScannerTheme(t) {
   } catch (err) { /* the default look stays */ }
 }
 
+// ---- readable colors (WCAG contrast ratio)
+function coaLum_(h) { const c = [1, 3, 5].map(i => { const v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+function coaContrast_(a, b) { const x = coaLum_(a), y = coaLum_(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+// text color fg on background bg: fg when it is readable, else white or black, whichever reads better
+function coaReadable_(fg, bg) { if (coaContrast_(fg, bg) >= 4.5) return fg; return coaContrast_("#ffffff", bg) >= coaContrast_("#000000", bg) ? "#ffffff" : "#000000"; }
+// a background that holds text of color fg: darkened (or lightened, for dark text) until the contrast is 4.5 : 1
+function coaDarkenFor_(bg, fg) {
+  let c = bg;
+  for (let i = 0; i < 12 && coaContrast_(fg, c) < 4.5; i++) {
+    const toward = coaLum_(fg) > 0.5 ? 0 : 255;                              // light text: darken the background
+    c = "#" + [1, 3, 5].map(k => { const v = parseInt(c.substr(k, 2), 16); return Math.round(v + (toward - v) * 0.12).toString(16).padStart(2, "0"); }).join("");
+  }
+  return c;
+}
+// a logo set in js/config.js: a picture inside this folder, or a data: picture
+function coaCfgLogo_(which) {
+  const v = COA_CFG.logos && COA_CFG.logos[which];
+  if (typeof v !== "string" || !v) return "";
+  if (/^assets\/[\w\/.() -]{1,100}\.(png|jpe?g|webp|svg)$/i.test(v) && v.indexOf("..") < 0) return v;
+  return coaPic_(v);
+}
+
 // ====================================================
 // LIVE PREVIEW (Coordinator Console → Customize Scanner)
 // ====================================================
@@ -1552,24 +1758,24 @@ function coaPreviewState_(state) {
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   if (state === "idle") { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaSetPerson_(null); return; }
   const greet = coaPreviewGreeting_ || "Welcome, <strong>Juan Dela Cruz</strong>!";
-  if (state === "late") coaSetStatus_("warn", "Recorded \u2014 Late", greet + "<br><small>Arrived 8:42 AM \u2022 log-in time 8:00 AM</small>" + (coaPreviewLateNote_ ? "<br><b>" + coaPreviewLateNote_ + "</b>" : ""));
-  else if (state === "error") coaSetStatus_("error", "Invalid QR Code", "This QR code is not valid for this training.<br><small>Please go to the registration desk.</small>");
-  else coaSetStatus_("success", "Attendance Recorded", greet);
-  if (state !== "error") coaSetPerson_(sample, new Date()); else coaSetPerson_(null);
+  if (state === "late") coaSetStatus_("warn", "Recorded \u2014 Late", greet + "<br><small>Arrived 8:42 AM \u2022 log-in time 8:00 AM</small>" + (coaPreviewLateNote_ ? "<br><b>" + coaPreviewLateNote_ + "</b>" : ""), "late");
+  else if (state === "error") coaSetStatus_("error", "Invalid QR Code", "This QR code is not valid for this training.<br><small>Please go to the registration desk.</small>", "invalid");
+  else coaSetStatus_("success", "Attendance Recorded", greet, "success");
+  if (state !== "error") coaSetPerson_(sample, new Date(), state === "late" ? "late" : "success"); else coaSetPerson_(null);
 }
 let coaPreviewGreeting_ = "", coaPreviewLateNote_ = "", coaPreviewPerson_ = null;   // the line under the name, as the console sends it
 function coaPreviewStart_() {
   updateClockAndDate(); setInterval(updateClockAndDate, 1000);
   ["coa-station", "manual-open-btn", "coa-fs-btn"].forEach(id => { const el = coaEl(id); if (el) el.disabled = true; });
-  if (queueBadge) { queueBadge.className = "net-pill online"; queueBadge.innerHTML = "<i></i><span>Online</span>"; }
+  coaNetPaint_("online", "Online", "i-wifi");
   ["counter-total", "counter-present", "counter-absent"].forEach((id, i) => { const el = coaEl(id); if (el) el.textContent = [26, 24, 2][i]; });
   const reader = coaEl("reader");
   if (reader) reader.innerHTML = '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-weight:600;letter-spacing:.3px;background:linear-gradient(135deg,#1e293b,#0f172a)">Camera (preview)</div>';
   coaCamStatus_("ready", "Camera Ready");
   coaRecent = [
-    { name: "Juan Dela Cruz", status: "ok", note: "", t: Date.now() },
-    { name: "Maria Santos", status: "late", note: "Late", t: Date.now() - 60000 },
-    { name: "Pedro Reyes", status: "ok", note: "", t: Date.now() - 120000 }
+    { name: "Juan Dela Cruz", status: "ok", note: "", t: Date.now(), lid: "" },
+    { name: "Maria Santos", status: "late", note: "Late", t: Date.now() - 60000, lid: "" },
+    { name: "Pedro Reyes", status: "ok", note: "", t: Date.now() - 120000, lid: "" }
   ];
   coaRecentRender_();
   const nm = coaMinNow_();                                                        // a sample Now and Next for the preview
@@ -1582,7 +1788,7 @@ function coaPreviewStart_() {
     const t = d.theme && typeof d.theme === "object" ? d.theme : null;
     COA_PV_LOGOS.office = coaPic_(d.logos && d.logos.office); COA_PV_LOGOS.agency = coaPic_(d.logos && d.logos.agency);
     applyScannerTheme(t);
-    const tt = String(d.title || "").slice(0, 300) || "Seminar Attendance Scanner", te = coaEl("event-title");
+    const tt = String(d.title || "").slice(0, 300) || String(COA_CFG.appName || "Training Attendance Scanner"), te = coaEl("event-title");
     if (te && te.textContent !== tt) te.textContent = tt;
     if (typeof d.schedule === "string") COA_IDLE.msg = "Show the QR code to the camera." + (d.schedule ? "<br><small>" + d.schedule.replace(/[<>&]/g, "") + "</small>" : "");
     coaPreviewGreeting_ = typeof d.greeting === "string" ? coaSafeHtml_(d.greeting) : "";

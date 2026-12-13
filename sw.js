@@ -5,14 +5,14 @@
 //   - The page itself (index.html, css/style.css, js/script.js): the newest version from the internet first
 //     (waiting at most 4 seconds); the saved copy when there is no internet or it is slow. Updates still arrive.
 //   - The QR reader, Bootstrap, the sounds and the pictures (all inside this folder): the saved copy first.
-//   - The fonts (Google Fonts): kept when they have been loaded once; the scanner looks fine with system fonts without them.
+//   - The fonts (Google Fonts) are used only when a training's look asks for one: kept when loaded once; the default look uses the device's own fonts.
 //   - The Google Sheet (scans, numbers, logos): never kept here. Scans made offline wait on the device.
 // The files marked REQUIRED must all be saved for the installation of this version to succeed. If one cannot be
 // saved (for example no internet at the first visit), the browser tries again at the next visit, so a half-saved
 // scanner never replaces a working one.
 // When any file of the scanner changes, raise the version below so devices take the new list.
 // ====================================================
-const COA_CACHE = "coa-scanner-v4";
+const COA_CACHE = "coa-scanner-v5";
 const COA_PAGE_TIMEOUT_MS = 4000;
 
 // REQUIRED: without these the scanner cannot start offline
@@ -20,12 +20,18 @@ const COA_REQUIRED = [
   "./",
   "index.html",
   "css/style.css",
+  "js/config.js",
+  "js/feedback.js",
   "js/script.js",
+  "js/ui.js",
   "manifest.webmanifest",
   "vendor/html5-qrcode.min.js",
   "vendor/bootstrap.min.css",
   "assets/sounds/barcode_sound_effect_1.mp3",
   "assets/sounds/errorsound.wav",
+  "assets/sounds/chime.mp3",
+  "assets/sounds/beep.mp3",
+  "assets/sounds/ding.mp3",
   "assets/icons/icon-192.png",
   "assets/icons/icon-512.png",
   "assets/icons/maskable-192.png",
@@ -33,13 +39,9 @@ const COA_REQUIRED = [
   "assets/icons/apple-touch-icon.png",
   "assets/icons/favicon.png"
 ];
-// OPTIONAL: nice to have (the other success sounds, the background, the fonts)
+// OPTIONAL: nice to have (the background; fonts are kept as they are loaded)
 const COA_OPTIONAL = [
-  "assets/sounds/chime.mp3",
-  "assets/sounds/beep.mp3",
-  "assets/sounds/ding.mp3",
-  "assets/background/coafacade.png",
-  "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Merriweather:wght@700;900&display=swap"
+  "assets/background/coafacade.png"
 ];
 // files from the internet that may be kept (the fonts)
 const COA_KEEP_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
