@@ -31,12 +31,21 @@ const COA_STATES = {
   synced:    { kind: "success", icon: "i-cloud-ok",  badge: "Sync Complete",           title: "Synchronization Successful",    record: "confirmed", sound: "chime" },
   syncfail:  { kind: "error",   icon: "i-cloud-x",   badge: "Sync Failed",             title: "Synchronization Failed",        record: "local",     sound: "error-soft",
                help: "The scans are still safe on this device. Check the connection, then press <b>Sync Now</b>." },
+  // Phase 3: decided on THIS device against the training package, or a storage failure
+  localdup:  { kind: "warn",    icon: "i-repeat",    badge: "Already Scanned Here",    title: "Already Scanned",               record: "local",     sound: "soft",    status: "Already scanned on this device",
+               help: "This participant was scanned on this device a few minutes ago. Nothing new was saved." },
+  notday:    { kind: "error",   icon: "i-cal-x",     badge: "Not Recorded",            title: "Not a Training Day",            record: "none",      sound: "error",   status: "Not Recorded",
+               help: "Today is not one of this training's days in the loaded package. Check the device date, or ask a coordinator to load the right package." },
+  pkgissue:  { kind: "error",   icon: "i-warn",      badge: "Not Recorded",            title: "Training Package Not Ready",    record: "none",      sound: "error",   status: "Not Recorded",
+               help: "The training package on this device is locked or expired. A coordinator must unlock it or load a new one (Coordinator Tools > Training Package)." },
+  notsaved:  { kind: "error",   icon: "i-warn",      badge: "NOT SAVED",               title: "Scan NOT Saved",                record: "none",      sound: "error",   status: "Not saved",
+               help: "This device could not store the scan, and the server did not confirm it. <b>Write down the participant number and the time on the paper log now.</b> Do not close the page. Tell a coordinator (Recovery Guide: storage failure)." },
   test:      { kind: "info",    icon: "i-info",      badge: "Test — Not Recorded", title: "Test Scan — Not Recorded", record: "none",     sound: "success", status: "Test (not recorded)" },
   info:      { kind: "info",    icon: "i-info",      badge: "Information",             title: "Information",                   record: "" },
   warn:      { kind: "warn",    icon: "i-warn",      badge: "Please Note",             title: "Please Note",                   record: "" },
   error:     { kind: "error",   icon: "i-x-circle",  badge: "Not Recorded",            title: "Scan Not Recorded",             record: "none",      sound: "error",   status: "Not Recorded" }
 };
-const COA_ERROR_STATES = ["unknown", "notreg", "wrongsem", "invalid", "camera", "syncfail", "error"];
+const COA_ERROR_STATES = ["unknown", "notreg", "wrongsem", "invalid", "camera", "syncfail", "error", "notday", "pkgissue", "notsaved"];
 const COA_KIND_STATE = { idle: "idle", busy: "busy", success: "success", warn: "warn", error: "error", local: "saved", info: "info" };
 
 function coaPlain_(html) { const d = document.createElement("div"); d.innerHTML = String(html || ""); return (d.textContent || "").replace(/\s+/g, " ").trim(); }

@@ -43,7 +43,7 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   console.log("Desktop 1440x900");
   let { ctx, page, errors } = await open({ width: 1440, height: 900 }, { dpr: 1 });
   check("title comes from the server", (await page.textContent("#event-title")).includes("Sample Seminar"));
-  check("version shown in header and status bar", (await page.locator(".app-ver").allTextContents()).every(t => t === "2.0.0"));
+  check("version shown in header and status bar", (await page.locator(".app-ver").allTextContents()).every(t => t === "3.0.0-dev"));
   check("no hard-coded agency branding in the page", !/commission on audit|COA/i.test(await page.evaluate(() => document.querySelector("header").textContent)));
   check("camera starts with the fake device", await page.waitForFunction(() => /Camera Ready/.test(document.getElementById("cam-status").textContent), null, { timeout: 8000 }).then(() => true, () => false));
   check("camera permission chip says Allowed", /Allowed/.test(await page.textContent("#cam-perm")));
@@ -63,9 +63,15 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   await shot(page, "02-desktop-success");
 
   await page.waitForTimeout(200);
+  const callsBeforeDup = be.st.calls.length;
   await typeCode(page, "14-K7Q2");
   s = await state(page);
-  check("duplicate state: Already Logged (warn, not error)", s.s === "duplicate" && /warn/.test(s.cls) && s.title === "Already Logged", JSON.stringify(s));
+  check("second scan within the window: Already Scanned on this device (warn), nothing sent", s.s === "localdup" && /warn/.test(s.cls) && s.title === "Already Scanned" && be.st.calls.length === callsBeforeDup, JSON.stringify(s));
+  be.st.logged.add("15");                                                 // scanned earlier on another device
+  await typeCode(page, "15-AB12");
+  s = await state(page);
+  check("duplicate state from the server: Already Logged (warn, not error)", s.s === "duplicate" && /warn/.test(s.cls) && s.title === "Already Logged", JSON.stringify(s));
+  be.st.logged.delete("15");
   await shot(page, "03-desktop-duplicate");
 
   await typeCode(page, "99-ZZZZ"); s = await state(page);
@@ -88,33 +94,38 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   be.st.online = false; await ctx.setOffline(true);
   await page.waitForTimeout(300);
   check("offline chip shows Offline", /Offline/.test(await page.textContent("#queue-status-badge")));
-  await typeCode(page, "21-AAAA"); s = await state(page);
+  await typeCode(page, "21-AAAA"); await page.waitForTimeout(300); s = await state(page);
   check("offline scan: Saved on This Device, local color, NOT Confirmed", s.s === "saved" && /local/.test(s.cls) && /Saved on This Device Only/.test(s.badge) && !/Confirmed/.test(s.badge), JSON.stringify(s));
   check("offline message says the server has not confirmed", /not.*confirmed/i.test(s.msg), s.msg);
   check("pending counter and status bar show 1", (await page.textContent("#sb-pending-v")) === "1" && (await page.textContent("#counter-pending")) === "1");
   check("recent list marks it Saved on Device", /Saved on Device/.test(await page.textContent("#cam-recent li:first-child")));
-  await typeCode(page, "22-BBBB");
+  await page.waitForTimeout(400);
+  await typeCode(page, "17-QW34");
   await shot(page, "07-desktop-saved-offline");
   check("status bar says Offline", /Offline/.test(await page.textContent("#sb-conn-v")));
 
-  // ---- coordinator tools while offline: cannot unlock, can export
+  // ---- coordinator tools while offline: cannot unlock; without a protected package, no export (authorized export only)
   await page.click("#manual-open-btn");
   check("offline coordinator tools show the offline step", await page.isVisible("#manual-step-offline"));
+  check("offline without a protected package: export is not offered, the reason is", !(await page.isVisible("#offline-pass-box")) && await page.isVisible("#offline-nopass"));
+  check("scans are in IndexedDB, not localStorage", await page.evaluate(async () => (await CoaDb.getAll("transactions")).length >= 2 && !Object.keys(localStorage).some(k => k.indexOf("attendance_offline_queue_") === 0)));
   await shot(page, "08-coordinator-offline");
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#offline-export-json")]);
-  const saved = JSON.parse(fs.readFileSync(await dl.path(), "utf8"));
-  check("export file holds the 2 unsent scans and the training id", saved.scans.length === 2 && saved.training === "TESTDEPLOYMENT" && saved.app === "attendance-scanner");
   await page.click("#offline-close");
 
   // ---- back online: sync
   be.st.online = true; await ctx.setOffline(false);
   await page.evaluate(() => { coaSyncFailShown = false; });
-  await page.click("#sb-syncnow"); await page.waitForTimeout(900);
+  await page.evaluate(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg));   // the door card is idle, so the run's report shows on it
+  await page.click("#sb-syncnow"); await page.waitForTimeout(1500);
   s = await state(page);
-  check("sync success state", s.s === "synced" && /Synchronization Successful/.test(s.title), JSON.stringify(s));
-  check("pending is 0 and last sync is set", (await page.textContent("#sb-pending-v")) === "0" && !/Not Yet/.test(await page.textContent("#sb-sync-v")));
-  check("recent list line changed from Saved on Device to Confirmed", !/Saved on Device/.test(await page.textContent("#cam-recent")));
-  await shot(page, "09-desktop-sync-success");
+  const runs = await page.evaluate(async () => (await CoaLocal.logEntries(10, ["run"])).map(e => e.data));
+  const tot = runs.reduce((a, r) => ({ accepted: a.accepted + r.accepted, rejected: a.rejected + r.rejected }), { accepted: 0, rejected: 0 });
+  check("partial result handled per scan: 1 confirmed, 1 refused (not 'all successful')", tot.accepted === 1 && tot.rejected === 1 && s.s === "warn" && /refused/.test(s.msg + " " + (await page.textContent("#sr-polite"))), JSON.stringify([s, runs]));
+  check("the refused scan stays visible as Failed; last sync is set", (await page.textContent("#sb-failed-v")) === "1" && !/Not Yet/.test(await page.textContent("#sb-sync-v")));
+  check("server got the Scan Key with each scan", be.st.calls.filter(c => c.scanKey).length >= 2);
+  await shot(page, "09-desktop-sync-partial");
+  await page.evaluate(async () => { for (const it of offlineQueue.slice()) await CoaLocal.discard(it.lid, "test cleanup"); });
+  await page.waitForTimeout(200);
 
   // ---- sync failure (server error): stays queued, shows as Failed, can be discarded
   await page.evaluate(() => { document.activeElement && document.activeElement.blur(); });
@@ -122,7 +133,9 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   be.st.online = true; await ctx.setOffline(false); be.st.serverError = true;
   await page.click("#sb-syncnow"); await page.waitForTimeout(900); s = await state(page);
   check("sync failed state", s.s === "syncfail" && /Synchronization Failed/.test(s.title), JSON.stringify(s));
-  check("failed counter is 1 and the scan is still queued", (await page.textContent("#sb-failed-v")) === "1" && (await page.textContent("#sb-pending-v")) === "1");
+  check("the scan is still queued (will retry with backoff)", (await page.textContent("#sb-pending-v")) === "1" && await page.evaluate(() => offlineQueue[0].state === "failed" && offlineQueue[0].nextAttemptAt > Date.now()));
+  await page.evaluate(async () => { await CoaLocal.updateQueue(offlineQueue[0].lid, { attempts: 3 }); await CoaLocal.refreshMirror(); });   // as after three failed tries
+  check("after three tries it counts as Failed", (await page.textContent("#sb-failed-v")) === "1");
   check("sync chip says Sync Failed", /Sync Failed/.test(await page.textContent("#sync-chip")));
   await shot(page, "10-desktop-sync-failed");
   be.st.serverError = false;                                              // the problem is over; the failed scan stays queued until it is sent or discarded
@@ -130,7 +143,7 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   // ---- coordinator: unlock, menu, sync review
   await page.click("#sb-failed");
   check("pin step shows when locked", await page.isVisible("#manual-step-pin"));
-  check("pin step offers saving unsent scans without the code", await page.isVisible("#pin-export-link"));
+  check("pin step no longer offers an unauthorized export", (await page.locator("#pin-export-link").count()) === 0);
   await page.fill("#manual-pin", "0000"); await page.click("#manual-unlock"); await page.waitForTimeout(500);
   check("wrong code is refused with a message", /Incorrect/.test(await page.textContent("#manual-pin-error")));
   await shot(page, "11-coordinator-locked");
@@ -142,27 +155,30 @@ function check(name, ok, extra) { if (ok) { passed++; console.log("  ok   " + na
   await shot(page, "12-coordinator-sync-review");
   // backup tab: export csv
   await page.click("#sync-menu");
-  check("menu shows six tools", (await page.locator(".cm-tile").count()) === 6);
+  check("menu shows seven tools", (await page.locator(".cm-tile").count()) === 7);
   await shot(page, "13-coordinator-menu");
   await page.click("#cm-t-backup");
   const [dl2] = await Promise.all([page.waitForEvent("download"), page.click("#bk-csv")]);
   const csv = fs.readFileSync(await dl2.path(), "utf8");
-  check("csv has no QR check codes", !csv.includes("CCCC") && /Failed/.test(csv), csv);
+  check("scan file (csv) has no QR check codes, has scan key, status, schema version", !csv.includes("CCCC") && /ScanKey/.test(csv) && /failed/.test(csv) && /SchemaVersion/.test(csv), csv);
   const [dl3] = await Promise.all([page.waitForEvent("download"), page.click("#bk-json")]);
   const jpath = path.join(require("os").tmpdir(), "bk-test.json"); fs.copyFileSync(await dl3.path(), jpath);
   await shot(page, "14-coordinator-backup");
-  // discard the failed scan, then recover it from the backup
+  const rec = JSON.parse(fs.readFileSync(jpath, "utf8"));
+  check("recovery file: format, schema version, export time, transaction ID, original time, status", rec.format === "coa-scanner-transactions" && rec.schemaVersion === 1 && !!rec.exportedAt && rec.transactions.length === 1 && /^[0-9a-f-]{36}$/.test(rec.transactions[0].txId) && rec.transactions[0].sync.state === "failed" && /NOT an official attendance record/.test(rec.notice));
+  check("export removed nothing from the device", (await page.textContent("#sb-pending-v")) === "1");
+  // set the failed scan aside, then try to recover it from the file: it is still on the device, so it is skipped
   await page.click("#bk-menu"); await page.click("#cm-t-sync");
-  await page.click("#sync-body button:has-text('Discard')"); await page.click("#sync-body button:has-text('Confirm Discard')"); await page.waitForTimeout(300);
-  check("discard removes the scan from the queue", (await page.textContent("#sb-pending-v")) === "0");
+  await page.click("#sync-body button:has-text('Set Aside')"); await page.click("#sync-body button:has-text('Confirm Set Aside')"); await page.waitForTimeout(300);
+  check("set aside: no longer pending, but kept in the device history", (await page.textContent("#sb-pending-v")) === "0" && await page.evaluate(async () => (await CoaLocal.history(50)).some(t => t.sync && t.sync.state === "discarded")));
   await page.click("#sync-menu"); await page.click("#cm-t-backup");
   await page.setInputFiles("#bk-file", jpath); await page.waitForTimeout(400);
-  check("recovery previews 1 scan", /1 scan can be added/.test(await page.textContent("#bk-preview")), await page.textContent("#bk-preview"));
-  be.st.serverError = false;
-  await page.click("#bk-apply"); await page.waitForTimeout(1200);
-  check("recovered scan was sent and confirmed", (await page.textContent("#sb-pending-v")) === "0", await page.textContent("#bk-preview"));
-  await page.setInputFiles("#bk-file", { name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{\"app\":\"attendance-scanner\",\"training\":\"OTHER\",\"scans\":[]}") }); await page.waitForTimeout(300);
-  check("a backup from another training is refused", /different training/.test(await page.textContent("#bk-preview")));
+  check("recovery skips a transaction already on this device (same ID)", /0 scans can be added.*1 already on this device/.test(await page.textContent("#bk-preview")), await page.textContent("#bk-preview"));
+  const tampered = JSON.parse(fs.readFileSync(jpath, "utf8")); tampered.transactions[0].participantNo = "15";
+  await page.setInputFiles("#bk-file", { name: "t.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(tampered)) }); await page.waitForTimeout(300);
+  check("a changed recovery file is refused (check value)", /changed after it was made/.test(await page.textContent("#bk-preview")), await page.textContent("#bk-preview"));
+  await page.setInputFiles("#bk-file", { name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{\"app\":\"attendance-scanner\",\"format\":1,\"training\":\"OTHER\",\"scans\":[{\"id\":\"14-K7Q2\",\"timestamp\":\"" + new Date().toISOString() + "\"}]}") }); await page.waitForTimeout(300);
+  check("a Phase 2 backup from another training is not added", /0 scans can be added.*for another training/.test(await page.textContent("#bk-preview")), await page.textContent("#bk-preview"));
   await page.click("#cm-lock").catch(() => {});
   // manual check-in flow
   await page.click("#manual-close").catch(() => {});

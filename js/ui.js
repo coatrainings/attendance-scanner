@@ -31,8 +31,9 @@ function coaHeaderPaint_() {
   if (s) { const t = coaSessionText_(); if (s.textContent !== t) s.textContent = t; }
 }
 
-// ---------- failed scans: the server answered with an error, or sending failed 3 times; a lost connection alone is "pending" ----------
-function coaIsFailed_(it) { return !!it.lastError && (!it.net || (it.tries || 0) >= 3); }
+// ---------- failed scans: refused by the server (rejected), an error answer, sending failed 3 times, or a scan this
+// backend cannot take (another training's link); a lost connection alone is still "pending" (it is retried by itself) ----------
+function coaIsFailed_(it) { return it.state === "rejected" || !!it.foreign || (it.state === "failed" && !!it.lastError && (!it.net || (it.tries || 0) >= 3)); }
 function coaFailedItems_() { return offlineQueue.filter(coaIsFailed_); }
 
 // ---------- status bar, sync chip, counters ----------
@@ -144,7 +145,16 @@ function coaDownload_(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 function coaStamp_() { const d = new Date(), p = n => String(n).padStart(2, "0"); return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
-function coaSyncLogRead_() { try { const l = JSON.parse(localStorage.getItem(COA_SYNC_LOG_KEY) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+
+// ---------- who may export: the coordinator tools unlocked with the security code (checked by the server), or, without
+// internet, the passphrase of the protected training package on this device (checked by decrypting it). Five minutes.
+let coaOfflineAuthUntil = 0;
+function coaExportAllowed_() { return !!manualPin || coaOfflineAuthUntil > Date.now(); }
+function coaBackToMenu_() {
+  if (manualPin) { showManualMenu(); return; }
+  if (!navigator.onLine) { coaOfflineStepPaint_(); manualShowStep("offline"); return; }
+  showManualPinStep();
+}
 
 // ====================================================
 // COORDINATOR TOOLS: countdown, menu, offline screen
@@ -153,17 +163,34 @@ function coaCoordTick_() {
   const c = coaEl("cm-count"); if (!c) return;
   const left = manualLockAt ? Math.max(0, manualLockAt - Date.now()) : 0, m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
   const t = m + ":" + String(s).padStart(2, "0"); if (c.textContent !== t) c.textContent = t;
+  if (coaOfflineAuthUntil && coaOfflineAuthUntil <= Date.now()) { coaOfflineAuthUntil = 0; if (manualOpen && !manualPin && !navigator.onLine) { coaOfflineStepPaint_(); manualShowStep("offline"); } }
 }
 function coaCoordMenuPaint_() {
   const n = offlineQueue.length, f = coaFailedItems_().length, b = coaEl("cm-sync-badge"); if (!b) return;
   b.hidden = !n; b.textContent = n + " pending" + (f ? ", " + f + " failed" : ""); b.classList.toggle("bad", f > 0);
+  const pb = coaEl("cm-pkg-badge"), pi = window.CoaLocal ? CoaLocal.packageInfo() : null;
+  if (pb) { pb.hidden = !pi; if (pi) { pb.textContent = pi.expired ? "expired" : pi.locked ? "locked" : "loaded"; pb.classList.toggle("bad", pi.expired || pi.locked); } }
 }
 function coaOfflineStepPaint_() {
   const box = coaEl("offline-counts"); if (!box) return;
   const n = offlineQueue.length, f = coaFailedItems_().length;
   box.textContent = "";
   [["i-hourglass", coaPlural_(n, "Scan") + " Pending"], ["i-cloud-x", f + " Failed"]].forEach(a => { const c = document.createElement("span"); c.className = "chip"; const sp = document.createElement("span"); sp.textContent = a[1]; c.append(coaIconEl_(a[0]), sp); box.appendChild(c); });
-  const b = coaEl("offline-export-json"); if (b) b.disabled = !n;
+  const pi = window.CoaLocal ? CoaLocal.packageInfo() : null, enc = !!(pi && pi.encrypted);
+  coaEl("offline-pass-box").hidden = !enc; coaEl("offline-nopass").hidden = enc;
+  coaEl("offline-pass").value = ""; coaEl("offline-pass-error").textContent = "";
+}
+async function coaOfflineUnlock_() {
+  const pass = coaEl("offline-pass").value, err = coaEl("offline-pass-error");
+  if (!pass) { err.textContent = "Type the package passphrase."; return; }
+  err.textContent = "Checking...";
+  try { await CoaLocal.unlockPackage(pass); } catch (e) { err.textContent = String(e.message || e); coaEl("offline-pass").select(); return; }
+  coaOfflineAuthUntil = Date.now() + 5 * 60000;
+  coaEl("offline-pass").value = ""; err.textContent = "";
+  CoaLocal.addLog("auth", { outcome: "offline-passphrase", message: "Package unlocked and export allowed for 5 minutes with the package passphrase (offline)" });
+  await CoaLocal.refreshMirror();
+  coaBackupOpen_();
+  coaSay_("Package unlocked. Backup and Recovery is open for five minutes.");
 }
 
 // ====================================================
@@ -178,39 +205,45 @@ function coaSyncReviewOpen_() {
   resetManualLockTimer();
   coaSyncReviewPaint_();
 }
+const COA_STATE_WORDS = { pending: "Waiting to Be Sent", sending: "Sending", failed: "Will Retry", rejected: "Refused by the Server", synced: "Confirmed by the Server", duplicate: "Already Recorded by the Server", discarded: "Set Aside (Not Sent)" };
 function coaSyncItemEl_(it, bad) {
   const li = document.createElement("div"); li.className = "sync-item" + (bad ? " bad" : "");
-  const rosterHit = typeof coaRosterFind_ === "function" ? coaRosterFind_(it.id) : null;
   const who = document.createElement("div"); who.className = "si-n";
-  who.textContent = (rosterHit ? rosterHit.name + " • " : "") + "No. " + coaShownId_(it.id);
+  who.textContent = (it.name ? it.name + " • " : "") + "No. " + coaShownId_(it.id) + " • " + (it.foreign ? "Another Training's Link" : (COA_STATE_WORDS[it.state] || it.state));
   const meta = document.createElement("div"); meta.className = "si-m";
   const when = it.timestamp ? new Date(it.timestamp) : null;
   meta.textContent = "Scanned " + (when && !isNaN(when) ? coaFmtTime_(when.getTime()) + " (" + coaAgo_(when.getTime()) + ")" : "at an unknown time") +
-    (it.station ? " • Station: " + it.station : "") + (it.mode === "break" ? " • Breaks mode" : "") + (it.tries ? " • Attempts: " + it.tries : "") + (it.recovered ? " • Recovered from a backup" : "");
+    (it.station ? " • Station: " + it.station : "") + (it.mode === "break" ? " • Breaks mode" : "") + (it.tries ? " • Attempts: " + it.tries : "") + (it.recovered ? " • Recovered" : "") +
+    (it.state === "failed" && it.nextAttemptAt > Date.now() ? " • Next try " + coaFmtTime_(it.nextAttemptAt) : "");
   li.append(who, meta);
-  if (it.lastError) { const er = document.createElement("div"); er.className = "si-m"; er.textContent = "Last problem: " + it.lastError + (it.lastTry ? " (" + coaFmtTime_(it.lastTry) + ")" : ""); li.appendChild(er); }
+  if (it.foreign) { const er = document.createElement("div"); er.className = "si-m"; er.textContent = "This scan was saved for another training link and cannot be sent from here. Save a recovery file and send it from that training's scanner."; li.appendChild(er); }
+  else if (it.lastError) { const er = document.createElement("div"); er.className = "si-m"; er.textContent = "Last problem: " + it.lastError + (it.lastTry ? " (" + coaFmtTime_(it.lastTry) + ")" : ""); li.appendChild(er); }
   if (bad) {
     const a = document.createElement("div"); a.className = "si-a";
+    if (!it.foreign) {
+      const r = document.createElement("button"); r.type = "button"; r.className = "btn btn-sm btn-outline-primary"; r.textContent = "Retry";
+      r.setAttribute("aria-label", "Retry the scan of No. " + coaShownId_(it.id));
+      r.onclick = async () => { await CoaLocal.retry([it.lid]); coaSyncReviewPaint_(); coaSay_("Queued again."); syncOfflineQueue({ manual: true }).then(coaSyncReviewPaint_); };
+      a.appendChild(r);
+    }
     const b = document.createElement("button"); b.type = "button"; b.className = "btn btn-sm btn-outline-danger";
     const ask = coaDiscardAsk === it.lid;
-    b.textContent = ask ? "Confirm Discard" : "Discard";
-    b.setAttribute("aria-label", (ask ? "Confirm discarding the scan of No. " : "Discard the scan of No. ") + coaShownId_(it.id));
+    b.textContent = ask ? "Confirm Set Aside" : "Set Aside";
+    b.setAttribute("aria-label", (ask ? "Confirm setting aside the scan of No. " : "Set aside the scan of No. ") + coaShownId_(it.id));
     b.onclick = () => { if (!ask) { coaDiscardAsk = it.lid; coaSyncReviewPaint_(); return; } coaDiscardScan_(it.lid); };
     a.appendChild(b); li.appendChild(a);
   }
   return li;
 }
-function coaDiscardScan_(lid) {
-  const i = offlineQueue.findIndex(x => x.lid === lid); if (i < 0) return;
-  const it = offlineQueue[i];
-  offlineQueue.splice(i, 1);
-  coaQueueSave_();
-  coaSyncLogAdd_({ lid: it.lid, id: it.id, outcome: "discarded", msg: (it.lastError || "").slice(0, 100) });
-  coaRecentConfirm_(it.lid, "error", "Discarded by a coordinator");
+// "Set aside": the scan is no longer sent. The transaction stays on this device (history and exports); nothing is deleted.
+async function coaDiscardScan_(lid) {
+  await CoaLocal.discard(lid);
+  coaRecentConfirm_(lid, "error", "Set aside by a coordinator");
   coaDiscardAsk = "";
   updateNetworkUI(); coaSyncReviewPaint_();
-  coaSay_("The scan was discarded. It was not sent to the server.");
+  coaSay_("The scan was set aside. It will not be sent. It stays in this device's history.");
 }
+let coaHistSeq = 0;
 function coaSyncReviewPaint_() {
   const body = coaEl("sync-body"); if (!body) return;
   const failed = coaFailedItems_(), pending = offlineQueue.filter(x => !coaIsFailed_(x));
@@ -222,113 +255,110 @@ function coaSyncReviewPaint_() {
   const note = txt => { const d = document.createElement("div"); d.className = "sync-note"; d.textContent = txt; body.appendChild(d); };
   const empty = txt => { const d = document.createElement("div"); d.className = "manual-hint"; d.textContent = txt; body.appendChild(d); };
   if (coaSyncTab === "pending") {
-    note("These scans are saved on this device only. The server has not confirmed them, so they are not yet attendance records.");
+    note("These scans are saved on this device only. The server has not confirmed them, so they are not yet attendance records." + (window.CoaSync && !CoaSync.network ? " This scanner hands scans over by file (Backup and Recovery > Scan File)." : ""));
     if (!pending.length) empty("No scans are waiting to be sent.");
     pending.forEach(it => body.appendChild(coaSyncItemEl_(it, false)));
   } else if (coaSyncTab === "failed") {
     if (!failed.length) empty("No failed scans.");
     else {
-      note("These scans could not be sent. Check the connection and press Sync Now. If the problem is the scan itself, save a backup first, then discard it." + (offlineQueue.length > failed.length ? " Scans behind a failed scan wait until it is sent or discarded." : ""));
+      note("Each scan is decided on its own: one failed scan never holds back the others. Retry sends it again now; Set Aside stops sending it but keeps it in this device's history. Save a recovery file before setting scans aside.");
       failed.forEach(it => body.appendChild(coaSyncItemEl_(it, true)));
     }
   } else {
-    const log = coaSyncLogRead_();
-    if (!log.length) empty("Nothing has been sent from this device yet.");
-    const words = { confirmed: "Confirmed by the server", skipped: "Skipped by the server", discarded: "Discarded by a coordinator", recovered: "Recovered from a backup file", exported: "Saved to a backup file" };
-    log.slice(0, 60).forEach(e => {
-      const li = document.createElement("div"); li.className = "sync-item" + (e.outcome === "skipped" || e.outcome === "discarded" ? " bad" : "");
-      const n = document.createElement("div"); n.className = "si-n"; n.textContent = (words[e.outcome] || e.outcome) + " • No. " + (e.id || "?");
-      const m = document.createElement("div"); m.className = "si-m"; m.textContent = coaFmtTime_(e.t) + " (" + coaAgo_(e.t) + ")" + (e.msg ? " • " + e.msg : "");
-      li.append(n, m); body.appendChild(li);
-    });
+    const seq = ++coaHistSeq;
+    empty("Reading the history...");
+    Promise.all([CoaLocal.history(40), CoaLocal.logEntries(40, ["run", "export", "import", "error", "migration", "package", "storage", "auth"])]).then(([tx, log]) => {
+      if (seq !== coaHistSeq || coaSyncTab !== "history") return;
+      body.textContent = "";
+      const h = t => { const d = document.createElement("h3"); d.className = "cm-h3"; d.textContent = t; body.appendChild(d); };
+      h("Scans on This Device (Newest First)");
+      if (!tx.length) empty("No scans are stored on this device.");
+      tx.forEach(t => {
+        const st = t.sync ? t.sync.state : "not-queued";
+        const li = document.createElement("div"); li.className = "sync-item" + (st === "rejected" || st === "discarded" || st === "not-queued" ? " bad" : "");
+        const n = document.createElement("div"); n.className = "si-n";
+        const who = CoaLocal.nameOf(t.participantNo);
+        n.textContent = (who ? who.name + " • " : "") + "No. " + t.participantNo + " • " + (COA_STATE_WORDS[st] || ({ "not-queued": "Not Sent: " + t.validation }[st]) || st);
+        const m = document.createElement("div"); m.className = "si-m";
+        m.textContent = coaFmtTime_(t.capturedAtMs) + " (" + coaAgo_(t.capturedAtMs) + ") • " + t.method + (t.mode === "break" ? " • Breaks mode" : "") + (t.origin !== "scan" ? " • " + t.origin : "") + " • ID " + t.txId.slice(0, 8);
+        li.append(n, m); body.appendChild(li);
+      });
+      h("Synchronization History");
+      if (!log.length) empty("Nothing has been sent from this device yet.");
+      log.forEach(e => {
+        const li = document.createElement("div"); li.className = "sync-item" + (e.kind === "error" || e.kind === "storage" ? " bad" : "");
+        const n = document.createElement("div"); n.className = "si-n"; n.textContent = ({ run: "Sync Run", export: "Export", import: "Import", error: "Error", migration: "Upgrade", package: "Package", storage: "Storage Problem", auth: "Offline Unlock" }[e.kind] || e.kind) + (e.outcome ? " • " + e.outcome : "");
+        const m = document.createElement("div"); m.className = "si-m"; m.textContent = coaFmtTime_(e.atMs) + " (" + coaAgo_(e.atMs) + ")" + (e.message ? " • " + e.message : "");
+        li.append(n, m); body.appendChild(li);
+      });
+    }).catch(() => { if (seq === coaHistSeq) { body.textContent = ""; empty("The history could not be read from this device's storage."); } });
   }
 }
 
 // ====================================================
-// BACKUP AND RECOVERY
-// The backup file holds the unsent scans WITH their QR codes (they are needed to send the scans later), so it is as sensitive
-// as a list of passwords. The readable list (.csv) has no QR codes. A backup is read back only for the same training.
+// BACKUP AND RECOVERY (js/recovery.js)
 // ====================================================
 let coaBackupPending = null;
 function coaBackupOpen_() {
   manualEl("manual-title").textContent = "Backup and Recovery";
   coaBackupPending = null;
-  manualEl("bk-file").value = ""; manualEl("bk-preview").textContent = ""; manualEl("bk-apply").disabled = true;
+  manualEl("bk-file").value = ""; manualEl("bk-preview").textContent = ""; manualEl("bk-status").textContent = ""; manualEl("bk-apply").disabled = true;
   manualShowStep("backup");
-  resetManualLockTimer();
+  if (manualPin) resetManualLockTimer();
 }
-function coaExportJson_() {
-  if (!offlineQueue.length) { coaSay_("There are no unsent scans to save.", true); return false; }
-  const data = {
-    app: "attendance-scanner", format: 1, version: COA_VERSION, training: DEPLOYMENT_ID, exportedAt: new Date().toISOString(), station: coaStation,
-    scans: offlineQueue.map(i => ({ id: i.id, timestamp: i.timestamp, station: i.station || "", mode: i.mode || "", userAgent: String(i.userAgent || "").slice(0, 300) })),
-    log: coaSyncLogRead_()
-  };
-  coaDownload_("unsent-scans-" + coaStamp_() + ".json", JSON.stringify(data, null, 2), "application/json");
-  coaSyncLogAdd_({ id: "", outcome: "exported", msg: coaPlural_(offlineQueue.length, "scan") + " saved to a backup file" });
-  coaSay_("Backup file saved with " + coaPlural_(offlineQueue.length, "scan") + ".");
-  return true;
-}
-// a spreadsheet may run text that starts with = + - @ as a formula: those cells are marked as text
-function coaCsvCell_(v) { let t = String(v == null ? "" : v); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; }
-function coaExportCsv_() {
-  if (!offlineQueue.length) { coaSay_("There are no unsent scans to list.", true); return; }
-  const rows = [["Participant No.", "Scanned At", "Station", "Mode", "State", "Attempts", "Last Problem"]];
-  offlineQueue.forEach(i => rows.push([coaShownId_(i.id), i.timestamp, i.station || "", i.mode || "", coaIsFailed_(i) ? "Failed" : "Pending", i.tries || 0, i.lastError || ""]));
-  coaDownload_("unsent-scans-" + coaStamp_() + ".csv", "﻿" + rows.map(r => r.map(coaCsvCell_).join(",")).join("\r\n"), "text/csv");
-  coaSay_("List saved.");
-}
-async function coaBackupRead_(file) {
-  const out = { valid: [], dup: 0, bad: 0, error: "" };
-  if (!file) return out;
-  if (file.size > 2 * 1024 * 1024) { out.error = "The file is too large to be a backup of this scanner."; return out; }
-  let obj; try { obj = JSON.parse(await file.text()); } catch (e) { out.error = "The file is not a readable backup."; return out; }
-  if (!obj || obj.app !== "attendance-scanner" || !Array.isArray(obj.scans)) { out.error = "The file is not a backup made by this scanner."; return out; }
-  if (obj.training !== DEPLOYMENT_ID) { out.error = "This backup belongs to a different training, so it was not loaded."; return out; }
-  const have = new Set(offlineQueue.map(i => i.id + "|" + i.timestamp)), seen = new Set(), now = Date.now();
-  obj.scans.slice(0, 2000).forEach(sc => {
-    const ok = sc && typeof sc.id === "string" && COA_ID_OK.test(sc.id) && typeof sc.timestamp === "string" && !isNaN(Date.parse(sc.timestamp)) &&
-      Date.parse(sc.timestamp) < now + 5 * 60000 && Date.parse(sc.timestamp) > now - 400 * 86400000 &&
-      (sc.station == null || typeof sc.station === "string") && (!sc.mode || sc.mode === "break");
-    if (!ok) { out.bad++; return; }
-    const k = sc.id + "|" + sc.timestamp;
-    if (have.has(k) || seen.has(k)) { out.dup++; return; }
-    seen.add(k); out.valid.push({ id: sc.id, timestamp: sc.timestamp, station: String(sc.station || "").replace(/[\r\n<>]+/g, " ").slice(0, 40), mode: sc.mode || "", userAgent: String(sc.userAgent || "").slice(0, 260) });
-  });
-  return out;
+function coaScope_() { const r = document.querySelector("input[name=bk-scope]:checked"); return r ? r.value : "unsent"; }
+async function coaExport_(kind) {
+  const st = manualEl("bk-status");
+  if (!coaExportAllowed_()) { st.textContent = "Saving a file needs the security code, or the package passphrase when offline."; return false; }
+  if (!window.CoaRecovery) { st.textContent = "Export is not available."; return false; }
+  try {
+    const r = await CoaRecovery.exportFile(kind, coaScope_());
+    if (!r.count) { st.textContent = coaScope_() === "all" ? "There are no scans on this device." : "There are no unconfirmed scans to save."; return false; }
+    coaDownload_((kind === "csv" ? "scan-file-" : "scanner-recovery-") + coaStamp_() + "." + kind, r.text, kind === "csv" ? "text/csv" : "application/json");
+    st.textContent = coaPlural_(r.count, "scan") + " saved to a " + (kind === "csv" ? "Scan File" : "recovery file") + ". The scans are still on this device.";
+    coaSay_(st.textContent);
+    if (manualPin) resetManualLockTimer();
+    return true;
+  } catch (e) { st.textContent = "The file could not be made: " + (e.message || e); return false; }
 }
 function coaBackupInit_() {
-  manualEl("bk-json").addEventListener("click", () => coaExportJson_());
-  manualEl("bk-csv").addEventListener("click", coaExportCsv_);
-  manualEl("bk-menu").addEventListener("click", showManualMenu);
-  manualEl("sync-menu").addEventListener("click", showManualMenu);
+  manualEl("bk-json").addEventListener("click", () => coaExport_("json"));
+  manualEl("bk-csv").addEventListener("click", () => coaExport_("csv"));
+  manualEl("bk-menu").addEventListener("click", coaBackToMenu_);
+  manualEl("sync-menu").addEventListener("click", coaBackToMenu_);
+  manualEl("pkg-menu").addEventListener("click", coaBackToMenu_);
   manualEl("sync-now-2").addEventListener("click", async () => { await syncOfflineQueue({ manual: true }); coaSyncReviewPaint_(); });
-  manualEl("offline-export-json").addEventListener("click", () => coaExportJson_());
+  manualEl("offline-unlock").addEventListener("click", coaOfflineUnlock_);
+  manualEl("offline-pass").addEventListener("keydown", e => { if (e.key === "Enter") coaOfflineUnlock_(); });
   manualEl("offline-close").addEventListener("click", closeManualModal);
-  manualEl("pin-export-link").addEventListener("click", () => { if (coaExportJson_()) manualEl("manual-pin-error").textContent = "Backup file saved. The unsent scans are also still on this device."; });
   manualEl("bk-file").addEventListener("change", async e => {
     const prev = manualEl("bk-preview"), apply = manualEl("bk-apply");
     coaBackupPending = null; apply.disabled = true; prev.textContent = "Reading the file...";
-    const r = await coaBackupRead_(e.target.files && e.target.files[0]);
-    if (r.error) { prev.textContent = r.error; return; }
-    coaBackupPending = r.valid;
-    prev.textContent = coaPlural_(r.valid.length, "scan") + " can be added" + (r.dup ? "; " + r.dup + " already on this device" : "") + (r.bad ? "; " + r.bad + " not valid and skipped" : "") + ".";
-    apply.disabled = !r.valid.length;
+    if (!coaExportAllowed_()) { prev.textContent = "Importing needs the security code, or the package passphrase when offline."; return; }
+    let r; try { r = await CoaRecovery.readImport(e.target.files && e.target.files[0]); } catch (x) { r = { ok: false, error: "The file could not be read." }; }
+    if (!r.ok) { prev.textContent = r.error; return; }
+    coaBackupPending = r;
+    const k = r.skipped, parts = [];
+    if (k.already) parts.push(k.already + " already on this device");
+    if (k.confirmed) parts.push(k.confirmed + " already confirmed");
+    if (k.notSendable) parts.push(k.notSendable + " not sendable (refused on the device)");
+    if (k.otherTraining) parts.push(k.otherTraining + " for another training");
+    if (k.invalid) parts.push(k.invalid + " not valid (" + r.reasons.slice(0, 2).join("; ") + ")");
+    prev.textContent = coaPlural_(r.add.length, "scan") + " can be added" + (parts.length ? "; skipped: " + parts.join(", ") : "") + "." + (r.legacy ? " (An older backup format: new IDs are given.)" : "");
+    apply.disabled = !r.add.length;
   });
-  manualEl("bk-apply").addEventListener("click", () => {
-    if (!coaBackupPending || !coaBackupPending.length) return;
-    const add = coaBackupPending; coaBackupPending = null; manualEl("bk-apply").disabled = true;
-    add.forEach(sc => {
-      const it = { lid: coaNewLid_(), id: sc.id, timestamp: sc.timestamp, userAgent: (sc.userAgent + " [recovered from backup]").trim(), station: sc.station, mode: sc.mode, tries: 0, recovered: true };
-      offlineQueue.push(it);
-      coaSyncLogAdd_({ lid: it.lid, id: it.id, outcome: "recovered", msg: "" });
-    });
-    offlineQueue.sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
-    if (!coaQueueSave_()) { manualEl("bk-preview").textContent = "This device has no room to keep the recovered scans."; return; }
-    manualEl("bk-preview").textContent = coaPlural_(add.length, "scan") + " added to the unsent scans. They are not recorded until the server confirms them.";
-    updateNetworkUI();
-    syncOfflineQueue({ manual: true });
+  manualEl("bk-apply").addEventListener("click", async () => {
+    if (!coaBackupPending || !coaBackupPending.add.length || !coaExportAllowed_()) return;
+    const pend = coaBackupPending; coaBackupPending = null; manualEl("bk-apply").disabled = true;
+    try {
+      const n = await CoaRecovery.applyImport(pend);
+      manualEl("bk-preview").textContent = coaPlural_(n, "scan") + " added to the unsent scans. They are not recorded until the server confirms them.";
+      manualEl("bk-file").value = "";
+      updateNetworkUI();
+      syncOfflineQueue({ manual: true });
+    } catch (e) { manualEl("bk-preview").textContent = "Nothing was imported: " + (e.message || e) + " (the file may already have been imported)."; }
   });
+  coaPackageInit_();
   // the three tabs: click, and the arrow keys
   document.querySelectorAll(".cm-tabs button").forEach(b => {
     b.addEventListener("click", () => { coaSyncTab = b.getAttribute("data-tab"); coaDiscardAsk = ""; coaSyncReviewPaint_(); });
@@ -336,6 +366,73 @@ function coaBackupInit_() {
       const order = ["pending", "failed", "history"], i = order.indexOf(coaSyncTab);
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); coaSyncTab = order[(i + (e.key === "ArrowRight" ? 1 : 2)) % 3]; coaDiscardAsk = ""; coaSyncReviewPaint_(); coaEl("tab-" + coaSyncTab).focus(); }
     });
+  });
+}
+
+// ====================================================
+// TRAINING PACKAGE (js/local.js): load, unlock, remove
+// Loading and removing need the security code; unlocking a protected package needs its passphrase only.
+// ====================================================
+let coaPkgClearAsk = false;
+function coaPackageOpen_() {
+  manualEl("manual-title").textContent = "Training Package";
+  coaPkgClearAsk = false;
+  manualEl("pkg-msg").textContent = ""; manualEl("pkg-file").value = ""; manualEl("pkg-file-pass").value = ""; manualEl("pkg-pass").value = "";
+  manualShowStep("package");
+  if (manualPin) resetManualLockTimer();
+  coaPackagePaint_();
+}
+function coaPackagePaint_() {
+  const box = manualEl("pkg-info"), pi = CoaLocal.packageInfo();
+  box.textContent = "";
+  const line = (label, v) => { const d = document.createElement("div"); const b = document.createElement("b"); b.textContent = label + ": "; d.append(b, document.createTextNode(v)); box.appendChild(d); };
+  if (!pi) {
+    line("Package", "None on this device");
+    const d = document.createElement("div"); d.className = "text-muted small"; d.textContent = "Without a package, every scan is checked by the server when it is sent."; box.appendChild(d);
+  } else {
+    line("Training", (pi.title || "(no title)") + " (" + pi.trainingId + ")");
+    line("Days", pi.days.join(", "));
+    if (pi.sessions.length) line("Sessions", pi.sessions.map(s => s.label || s.id).join(", "));
+    line("Participants", String(pi.participantCount));
+    line("Expires", new Date(pi.expiresAt).toLocaleString("en-US"));
+    line("Protection", pi.encrypted ? (pi.locked ? "Protected, Locked (type the passphrase)" : "Protected, Unlocked until the page is closed") : "Not protected (synthetic test package)");
+    if (pi.expired) { const d = document.createElement("div"); d.className = "manual-error"; d.textContent = "This package has expired: scans are not accepted with it. Load a new one or remove it."; box.appendChild(d); }
+  }
+  manualEl("pkg-unlock-box").hidden = !(pi && pi.locked && !pi.expired);
+  manualEl("pkg-load-box").hidden = !manualPin;
+  const clr = manualEl("pkg-clear"); clr.hidden = !(pi && manualPin);
+  clr.textContent = coaPkgClearAsk ? "Confirm: Remove Package" : "Remove Package from This Device";
+}
+function coaPackageInit_() {
+  manualEl("pkg-load").addEventListener("click", async () => {
+    const msg = manualEl("pkg-msg"), f = manualEl("pkg-file").files && manualEl("pkg-file").files[0];
+    if (!manualPin) { msg.textContent = "Loading a package needs the security code."; return; }
+    if (!f) { msg.textContent = "Choose a package file first."; return; }
+    msg.textContent = "Checking the package...";
+    try {
+      const pi = await CoaLocal.loadPackageText(await f.text(), manualEl("pkg-file-pass").value);
+      manualEl("pkg-file-pass").value = ""; manualEl("pkg-file").value = "";
+      msg.textContent = "Package loaded: " + coaPlural_(pi.participantCount, "participant") + ". Scans are now checked on this device first.";
+      await CoaLocal.refreshMirror();
+    } catch (e) { msg.textContent = String(e.message || e); }
+    resetManualLockTimer(); coaPackagePaint_(); coaCoordMenuPaint_();
+  });
+  manualEl("pkg-unlock").addEventListener("click", async () => {
+    const msg = manualEl("pkg-msg");
+    try { await CoaLocal.unlockPackage(manualEl("pkg-pass").value); manualEl("pkg-pass").value = ""; msg.textContent = "Package unlocked on this device until the page is closed."; await CoaLocal.refreshMirror(); }
+    catch (e) { msg.textContent = String(e.message || e); }
+    coaPackagePaint_(); coaCoordMenuPaint_();
+  });
+  manualEl("pkg-clear").addEventListener("click", async () => {
+    if (!manualPin) return;
+    if (!coaPkgClearAsk) {
+      coaPkgClearAsk = true; coaPackagePaint_();
+      manualEl("pkg-msg").textContent = "The participant list will be removed from this device. Scans already saved stay on the device and are still sent." + (offlineQueue.length ? " " + coaPlural_(offlineQueue.length, "scan") + " are not yet confirmed." : "");
+      return;
+    }
+    await CoaLocal.clearPackage(); coaPkgClearAsk = false;
+    manualEl("pkg-msg").textContent = "Package removed from this device.";
+    await CoaLocal.refreshMirror(); coaPackagePaint_(); coaCoordMenuPaint_();
   });
 }
 
