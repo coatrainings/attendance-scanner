@@ -1,0 +1,302 @@
+{
+ "suite": "p4-offline",
+ "ranAt": "2026-12-13T23:03:58.100Z",
+ "passed": 46,
+ "failed": 0,
+ "items": [
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "service worker installed and every REQUIRED file is in the cache (25 files)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "the page is controlled by the service worker",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "installability criteria: manifest with name, standalone display, start URL, 192 and 512 icons (all reachable), service worker",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "browser install prompt",
+   "ok": null,
+   "detail": "Playwright cannot press 'Install'. Install on Chrome / Edge (desktop and Android) and Add to Home Screen on Safari iOS must be checked by hand: see SCANNER_TEST_REPORT.md section 7"
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "seminar package downloaded and stored on the device (60 participants)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "persistent storage requested / usage readable",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Open online, install the application shell, download the seminar package",
+   "name": "no page errors (prepare)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Disconnect the internet, close and reopen the scanner",
+   "name": "the application loads with no internet (from the service worker's copy)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Disconnect the internet, close and reopen the scanner",
+   "name": "the QR library (html5-qrcode) is available offline",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Disconnect the internet, close and reopen the scanner",
+   "name": "the training package is still on the device",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Disconnect the internet, close and reopen the scanner",
+   "name": "camera starts offline (fake camera)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Scan several participants offline; transactions are stored locally",
+   "name": "8 scans stored as pending transactions",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Scan several participants offline; transactions are stored locally",
+   "name": "each has a unique ID, the original time, the training and the validation result",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Scan several participants offline; transactions are stored locally",
+   "name": "the status bar shows the pending count",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Scan several participants offline; transactions are stored locally",
+   "name": "browser refresh: the 8 pending transactions remain",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Scan several participants offline; transactions are stored locally",
+   "name": "browser refresh: the interface shows the pending count again",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Browser closure and device restart",
+   "name": "after the browser was closed and started again (still offline): the scanner opens and 9 transactions are pending",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Browser closure and device restart",
+   "name": "the package and the device ID survived",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Browser closure and device restart",
+   "name": "scanning works after the restart, and the new scan is pending too (10)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "synchronization sent the 10 pending transactions",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "the backend received exactly 10 records, each once",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "the backend's records carry the scan key, training, participant number and the ORIGINAL scan time",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "each batch record carries the QR text as the sync specification (section 5) says, so the backend can verify it",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "the original times were not replaced by the sending time",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Restore the connection and synchronize",
+   "name": "retry of the same transactions: the backend answers 'already recorded'; still 10 records, no duplicates",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "page closed in the middle of a run: nothing was lost; the 10 rows are still unconfirmed (left in the sending state)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "the server had stored the batch although the page never got the answer",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "after the restart the interrupted rows are sent again and answered 'already recorded': no double count",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "partial failure: 7 of 10 confirmed, 1 rejected, 2 failed; nothing discarded",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "a rejected transaction is kept (state rejected) and visible for review",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "the failed ones keep a retry time (backoff) and are not lost",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Interrupted synchronization and partial failure",
+   "name": "after the server recovers, the failed ones are sent; the rejected one is not resent",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "(test setup) the update overrides were applied to the server's copies",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "the new application version is installed: old cache removed, new cache present",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "the database was upgraded (v1 -> v2) and only added a store",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "the 5 unsent records survived the update (waiting; the batch server was down)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "and are sent after the update",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Application update while records are pending",
+   "name": "no page errors (offline scenarios)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Local storage write failure",
+   "name": "write failure: the operator is told the scan was NOT saved (never 'saved')",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Local storage write failure",
+   "name": "write failure: nothing partial was stored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Local storage write failure",
+   "name": "write failure: it is recorded in the device log",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Local storage write failure",
+   "name": "after the problem is gone the same participant can be scanned and saved",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Local storage write failure",
+   "name": "real quota exhaustion",
+   "ok": null,
+   "detail": "simulated by making IndexedDB writes throw QuotaExceededError; a genuinely full disk was not tested (see SCANNER_TEST_REPORT.md section 7)"
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "cameras offered by the browser in this test",
+   "ok": null,
+   "detail": "3 (fake_device_0 | fake_device_1 | fake_device_2)"
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "camera switching: another camera can be chosen and the preview restarts",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "camera switching: and switch back",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "camera permission denied: a clear state is shown and the typed-code fallback remains",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "camera in use by another application: shown as camera unavailable",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "9. Camera permission denial and camera switching",
+   "name": "no page errors (camera)",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}

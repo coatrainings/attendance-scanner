@@ -1,0 +1,306 @@
+{
+ "suite": "p4-performance",
+ "ranAt": "2026-12-13T23:47:46.417Z",
+ "passed": 28,
+ "failed": 0,
+ "openFindings": 5,
+ "items": [
+  {
+   "section": "1. Application loading time",
+   "name": "warm load (page + scripts from the local server, 60-participant package)",
+   "ok": null,
+   "detail": "median DOMContentLoaded 41.4 ms, load 59.7 ms, scanner ready 86 ms"
+  },
+  {
+   "section": "1. Application loading time",
+   "name": "scanner ready within 3000 ms (warm, small package)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Application loading time",
+   "name": "size of the application code (html, css, js; not the QR library or pictures)",
+   "ok": null,
+   "detail": "300 KB"
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "package file size, 5,000 participants",
+   "ok": null,
+   "detail": "727 KB (plain)"
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "5,000-participant package loads",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "time to validate and store 5,000 participants",
+   "ok": null,
+   "detail": "286 ms"
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "5,000-participant package stored in under 10000 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "scanner ready after a reload with 5,000 participants on the device",
+   "ok": null,
+   "detail": "220 ms"
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "scanner ready within 3000 ms with 5,000 participants on the device",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Large participant roster (5,000 = the scanner's own limit)",
+   "name": "a package with 5,001 participants is refused (limit enforced)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling with the CPU slowed 4x (first 100 scans), median / p95 / max",
+   "ok": null,
+   "detail": "213.9 / 516.8 / 960.9 ms"
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling p95 below 1000 ms with a 4x slower CPU (first 100 scans)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling time per 250 scans (median/p95 ms), pending 100-350, 350-600, 600-850, 850-1,100",
+   "ok": null,
+   "detail": "89.4/166.5  154.5/224.2  179.5/215.5  251.8/378.6"
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling time p95 below 300 ms for the first 350 pending scans (a normal day for one device)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling does not slow down as the pending list grows (median at 850-1,100 pending within 3x of the median at 100-350)",
+   "ok": true,
+   "finding": "",
+   "detail": ""
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "scan handling p95 below 300 ms with 850-1,100 pending",
+   "ok": false,
+   "finding": "F-10",
+   "detail": "p95 378.6 ms"
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "1,100 transactions are stored and none was lost (waiting; automatic retries may mark them failed while the server is unreachable)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. QR scan response time and repeated scanning (5,000-participant roster, offline)",
+   "name": "duplicate detection still answers with 1,100 stored transactions",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "operation times (ms)",
+   "ok": null,
+   "detail": "{\"counts\":33.2,\"history500\":91.4,\"queueRows\":41.7,\"mirror\":120.4,\"exportJson\":137.6,\"exportCsv\":140.1,\"usageMb\":6.1}"
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "pending count, history (500 rows) and queue read each under 500 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "JSON and CSV exports of 1,100 transactions each under 3 s",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "browser storage used by this origin (5,000-participant roster + 1,100 transactions)",
+   "ok": null,
+   "detail": "6.1 MB"
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "JavaScript heap, before / after 1,100 scans",
+   "ok": null,
+   "detail": "15.7 MB / 31 MB"
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "JavaScript heap grew by less than 100 MB over 1,100 scans",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Local database operations with about 1,100 transactions",
+   "name": "the status bar shows the right pending count with 1,100+ pending",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Synchronization batch size (400 transactions, 40 ms simulated server delay per request)",
+   "name": "synchronization of 400 transactions by batch size",
+   "ok": null,
+   "detail": "{\"10\":{\"pend\":400,\"ms\":8936,\"requests\":40,\"ok\":true},\"25\":{\"pend\":400,\"ms\":3857,\"requests\":16,\"ok\":true},\"100\":{\"pend\":400,\"ms\":1789,\"requests\":4,\"ok\":true}}"
+  },
+  {
+   "section": "5. Synchronization batch size (400 transactions, 40 ms simulated server delay per request)",
+   "name": "400 transactions reach the backend exactly once for every batch size tested",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Synchronization batch size (400 transactions, 40 ms simulated server delay per request)",
+   "name": "larger batches need fewer requests (10 > 25 > 100)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Synchronization batch size (400 transactions, 40 ms simulated server delay per request)",
+   "name": "400 transactions synchronized in under 60 s at the configured batch size of 25",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Memory after synchronization (the 1,100-transaction page)",
+   "name": "JavaScript heap after the 1,100 transactions were synchronized",
+   "ok": null,
+   "detail": "27.9 MB (before sync 31 MB)"
+  },
+  {
+   "section": "6. Memory after synchronization (the 1,100-transaction page)",
+   "name": "all 1,100 transactions were synchronized",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Memory after synchronization (the 1,100-transaction page)",
+   "name": "no page errors (performance)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "a real QR code shown to the (fake) camera is decoded and saved as participant 7 (phone layout 390x844)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "time from camera start to the scan being saved (includes camera start-up)",
+   "ok": null,
+   "detail": "3306 ms"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera stable for 60 s: video keeps advancing, never paused or lost",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera still reported as running after 60 s",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "heap while the camera ran for 60 s",
+   "ok": null,
+   "detail": "5.6 MB -> 4.7 MB"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "heap grew by less than 30 MB during the camera hold",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "a QR code kept in front of the camera for 60 s is counted once (1 valid, 1 found)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "a QR code kept in front of the camera does not fill the history (19 duplicate rows in 60 s, one every 3 s)",
+   "ok": false,
+   "finding": "F-13",
+   "detail": "19 duplicate history rows; none is queued or sent"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decode by screen size (QR visible in the middle of a 640x480 camera picture)",
+   "ok": null,
+   "detail": "{\"phone small 320x640\":{\"box\":\"278x275\",\"decoded\":true,\"frames\":45},\"phone 390x844\":{\"box\":\"348x335\",\"decoded\":true,\"frames\":44},\"tablet portrait 768x1024\":{\"box\":\"707x476\",\"decoded\":true,\"frames\":43},\"tablet landscape 1024x768\":{\"box\":\"498x200\",\"decoded\":false,\"frames\":80},\"laptop 1280x720\":{\"box\":\"632x200\",\"decoded\":false,\"frames\":80},\"desktop 1440x900\":{\"box\":\"716x296\",\"decoded\":false,\"frames\":74}}"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: phone small 320x640 (preview box 278x275)",
+   "ok": true,
+   "finding": "",
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: phone 390x844 (preview box 348x335)",
+   "ok": true,
+   "finding": "",
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: tablet portrait 768x1024 (preview box 707x476)",
+   "ok": true,
+   "finding": "",
+   "detail": ""
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: tablet landscape 1024x768 (preview box 498x200)",
+   "ok": false,
+   "finding": "F-12",
+   "detail": "0 of 80 camera frames decoded, although the QR code is plainly visible in the preview"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: laptop 1280x720 (preview box 632x200)",
+   "ok": false,
+   "finding": "F-12",
+   "detail": "0 of 80 camera frames decoded, although the QR code is plainly visible in the preview"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "camera decodes a QR code held in front of the camera: desktop 1440x900 (preview box 716x296)",
+   "ok": false,
+   "finding": "F-12",
+   "detail": "0 of 74 camera frames decoded, although the QR code is plainly visible in the preview"
+  },
+  {
+   "section": "7. Camera: real QR decode through the camera path, and stability",
+   "name": "no page errors (camera)",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}

@@ -1,0 +1,474 @@
+{
+ "suite": "p4-security",
+ "ranAt": "2026-12-13T23:14:21.386Z",
+ "passed": 65,
+ "failed": 0,
+ "openFindings": 3,
+ "items": [
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "six wrong security codes in a row are all refused and the menu never opens",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "lock-out after repeated wrong codes",
+   "ok": null,
+   "detail": "the scanner has NO client-side attempt limit or delay; any lock-out must come from the server (prototype: not verified; Microsoft 365 design: Pending Authorization)"
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "the right code opens the tools",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "closing the window does not lock by itself: the tools stay unlocked, with a visible coordinator-mode banner and countdown (design)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "'Lock Now' locks the tools: the security code is asked again",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "coordinator tools lock themselves after 5 minutes without use (security code asked again)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "offline with a PLAIN package: coordinator tools do not open (no way to authorize), exports are not offered",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "protected package loads with the right passphrase",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "protected package refuses a wrong passphrase",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "1. Unauthorized coordinator access",
+   "name": "offline: a wrong passphrase does not open the tools",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "plain package: confirmed that names ARE stored in the browser database (documented limit; plain packages are for synthetic data only)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "plain package: the participants store holds no QR text or check code",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "clearing the package removes every name from the device",
+   "ok": false,
+   "finding": "F-09",
+   "detail": "still on the device: localStorage[coaRecentScans], localStorage[coaLastOk]"
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "clearing the package keeps the transactions (nothing official is deleted)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "protected package: no participant name anywhere in IndexedDB, localStorage or sessionStorage",
+   "ok": false,
+   "finding": "F-09",
+   "detail": "found in: localStorage[coaRecentScans], localStorage[coaLastOk]; IndexedDB:  (recent-scans list of the day)"
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "protected package: no participant roster rows and no check-code hash on the device in clear",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "protected package: the package row holds only the encrypted envelope",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "a transaction holds a participant NUMBER, not a name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "data kept per transaction",
+   "ok": null,
+   "detail": "txId, scanKey, schemaVersion, deviceId, trainingId, packageId, participantNo, code, capturedAt, capturedAtMs, day, sessionId, method, mode, station, validation, flags, origin, importFileId, appVersion, userAgent"
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "the device log holds no name and no QR text",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "QR text after confirmation",
+   "ok": null,
+   "detail": "the transaction STILL holds the full QR text (6 characters) after the backend confirmed it: findings F-04"
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "after the backend confirmed a scan, the QR text (check code) is no longer kept on the device",
+   "ok": false,
+   "finding": "F-04",
+   "detail": "code still present on a confirmed transaction"
+  },
+  {
+   "section": "2. Local participant data exposure",
+   "name": "no cookies are set by the scanner",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: not JSON",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: an array",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: null",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: empty object",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: wrong format name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: future version",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: training ID with markup",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: no participants",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: 6000 participants",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: check value not hex",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: salt too short",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: day not a date",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: expired",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "package refused: 5 MB of padding",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "after all those refusals no package, no roster row and no transaction was stored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "markup in a participant's name or office is neutralized and never executed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "a file exported by the scanner is readable (control: the file holds 2 records, all already on this device, so none is added again)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: not JSON",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: wrong format",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: unsupported schema version",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: check value altered (a record was edited)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: records removed without fixing the check value",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "recovery file refused: export ID is not a UUID",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "malformed or future-dated records inside a file with a correct check value are skipped one by one",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "check value of a recovery file",
+   "ok": null,
+   "detail": "it is a plain SHA-256 of the records: it detects accidental damage, NOT deliberate tampering (anyone can recompute it). Findings F-07"
+  },
+  {
+   "section": "3. Invalid imported files (training packages and recovery files)",
+   "name": "no page errors (invalid files)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "(limitation, confirmed) a record edited in the browser's storage is sent as edited: the device cannot detect it",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "tamper evidence",
+   "ok": null,
+   "detail": "local browser storage is NOT tamper-proof and the scanner does not claim it is; the backend must validate every transaction (participant in the roster, time, device) and keep its own audit trail"
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "the interface and the exports do not claim the data is secure, certified, official or tamper-proof",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "every export carries a notice that it is a backup copy and not an official record",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "a second transaction with an existing transaction ID is refused by the database",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "a second transaction with an existing scan key is refused by the database (unique index)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "the backend never stores one scan key twice, even when a confirmed row is sent again",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "(test backend) malformed JSON is refused with HTTP 400",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "4. Tampered transaction records and duplicate transaction IDs",
+   "name": "(test backend) a transaction without a scan key is rejected, not stored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Unauthorized corrections (voiding, setting aside, retry, import)",
+   "name": "without the security code the correction tools (void, set aside, retry, import, export) are not reachable from the interface",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Unauthorized corrections (voiding, setting aside, retry, import)",
+   "name": "(prototype test server) a void request with a wrong security code is refused",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "5. Unauthorized corrections (voiding, setting aside, retry, import)",
+   "name": "corrections made from the browser console",
+   "ok": null,
+   "detail": "anyone with access to the device's developer tools can call the scanner's own functions or edit IndexedDB; the tools' security code protects the INTERFACE and the SERVER, not the local database (findings F-08)"
+  },
+  {
+   "section": "6. Sensitive information in logs and console output",
+   "name": "the browser console never printed a participant name, QR text, the security code or the application key (whole run)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "6. Sensitive information in logs and console output",
+   "name": "the source has no console.log / info / debug calls that could print data",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "no Microsoft Graph or login endpoints in the tracked source",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "no SharePoint, OneDrive or Power Platform hosts in the tracked source",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "no MSAL or Azure SDK in the tracked source",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "no client secret, bearer token, private key or password literals in the tracked source",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "no GitHub / cloud access tokens in the tracked source",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "prototype application key",
+   "ok": null,
+   "detail": "'COA_SEMINAR_2026_SECURE_TOKEN_9981' is written in js/script.js (public file) and sent with every prototype request: it is a shared constant, not a secret. It must NOT be reused for Microsoft 365 (findings F-05). Present in: js/script.js"
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "the prototype application key is not repeated in the new modules (local, sync, db, recovery, ui)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "hard-coded default server",
+   "ok": null,
+   "detail": "js/script.js holds a default Google Apps Script address (https://script.google.com/macros/s/AKfycbxCO3nqijuCoC3Cw-Oi9...): a device opened without a training link would send test scans there. Findings F-06"
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "sync.js: only the prototype, test and file adapters exist",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "a full session contacts only this server and the (test) prototype server host: localhost:38223, script.google.com, 127.0.0.1:38223",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "a crafted ?scriptUrl= pointing to another server is ignored (no request goes there)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "7. Exposure of integration credentials; unauthorized backend integration",
+   "name": "the test adapter refuses a non-local address: nothing is sent to it, the scan stays pending",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Public access to backend endpoints",
+   "name": "(test backend) answers only the batch path; any other path is not served",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "section": "8. Public access to backend endpoints",
+   "name": "authentication and authorization of a real backend",
+   "ok": null,
+   "detail": "NOT TESTABLE: no Microsoft 365 endpoint exists (adapter 'graph' not built; Pending Authorization: ITO, AD-03 A / AD-16). The prototype's Google Apps Script web app is outside this repository and was not contacted (network policy blocks script.google.com; no test data was sent to it)"
+  }
+ ]
+}
