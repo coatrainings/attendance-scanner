@@ -10,13 +10,22 @@ const COA_PREVIEW = urlParams.get("preview") === "1";
 const API_KEY = "COA_SEMINAR_2026_SECURE_TOKEN_9981";
 
 const DEPLOYMENT_ID = (SCRIPT_URL.split("/s/")[1] || SCRIPT_URL).split("/")[0];
-const QUEUE_STORAGE_KEY = "attendance_offline_queue_" + DEPLOYMENT_ID;
+// A training on the central engine (build 2026121624): the link also carries the training's ID (tid) and its scanner key (k). Both go with every request, and
+// everything this device keeps (queue, held scans, saved list, last title) is kept per training. A link WITHOUT tid (a training with its own script) uses
+// exactly the same names as before, so the scans already waiting on a device are found again.
+const COA_TID = String(urlParams.get("tid") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
+const COA_K = COA_TID ? String(urlParams.get("k") || "").replace(/[^a-f0-9]/g, "").slice(0, 64) : "";
+const COA_AUTH = COA_TID ? { tid: COA_TID, k: COA_K } : {};
+const COA_Q = COA_TID ? "&tid=" + encodeURIComponent(COA_TID) + "&k=" + encodeURIComponent(COA_K) : "";
+const COA_SCOPE = DEPLOYMENT_ID + (COA_TID ? "_" + COA_TID : "");
+const COA_SRC = SCRIPT_URL + (COA_TID ? "#" + COA_TID : "");          // what a saved title or picture belongs to
+const QUEUE_STORAGE_KEY = "attendance_offline_queue_" + COA_SCOPE;
 
 // ---- INSTANT NAMES: this training's participant list kept on the device, so the name shows the moment a QR code is read.
 // The sheet still checks and records every scan; its answer (Recorded, Late, Already Logged...) follows a moment later.
 // The list is given once for the security code (unlocking Manual Check, or the lightning button), then kept up to date with a
 // device key until two days after the training. Without it, the scanner simply waits for the sheet as before.
-const COA_ROSTER_KEY = "coaRoster_" + DEPLOYMENT_ID;
+const COA_ROSTER_KEY = "coaRoster_" + COA_SCOPE;
 let coaRoster = null;                 // { key, exp, at, map: { "14": { c: "K7Q2", n: "Juan D. Cruz", o: "Office" } } }
 let coaScanSeq = 0;                   // the newest scan on this device (an older scan's answer does not replace the newer name)
 function coaRosterLoad_() {
@@ -100,7 +109,7 @@ let isSyncing = false;
 let offlineQueue = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || "[]");
 // Scans the sheet no longer accepts (for example saved before Start New Training made new QR codes): kept aside on this device,
 // never deleted, so they do not hold up the scans behind them. Tap the network badge to download them as a CSV file.
-const HELD_STORAGE_KEY = "attendance_held_scans_" + DEPLOYMENT_ID;
+const HELD_STORAGE_KEY = "attendance_held_scans_" + COA_SCOPE;
 let heldScans = []; try { heldScans = JSON.parse(localStorage.getItem(HELD_STORAGE_KEY) || "[]") || []; } catch (e) { heldScans = []; }
 function coaHoldScan_(item, why) {
   heldScans.push(Object.assign({}, item, { heldAt: new Date().toISOString(), heldWhy: String(why || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) }));
@@ -194,6 +203,7 @@ function onScanError(errorMessage) {
 // Builds the request body so live scans and queued scans are sent identically
 function buildPayload(item) {
   return JSON.stringify({
+    ...COA_AUTH,
     id: item.id,
     apiKey: API_KEY,
     userAgent: item.userAgent,
@@ -557,11 +567,11 @@ function coaOfflineStart_() {
   try { if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* no offline copy */ }
   try {                                                                           // the logos and the uploaded background last received
     const a = JSON.parse(localStorage.getItem(COA_ASSET_KEY) || "null");
-    if (a && a.url === SCRIPT_URL) { COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg); COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : null; }
+    if (a && a.url === COA_SRC) { COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg); COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : null; }
   } catch (e) { /* none kept */ }
   try {                                                                           // the look, the title and the times last received (the numbers only from today)
     const m = JSON.parse(localStorage.getItem(COA_LAST_KEY) || "null");
-    if (m && m.url === SCRIPT_URL && m.data) {
+    if (m && m.url === COA_SRC && m.data) {
       coaApplySheet_(m.data, m.day === new Date().toDateString() ? "today" : true);
       if (m.day === new Date().toDateString() && typeof m.data.present === "number" && typeof m.data.total === "number") {
         coaEl("counter-present").textContent = m.data.present; coaEl("counter-total").textContent = m.data.total; coaEl("counter-absent").textContent = Math.max(0, m.data.total - m.data.present);
@@ -575,10 +585,10 @@ async function refreshAttendanceCount() {
   if (!navigator.onLine) return;
   try {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
-    const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now() + "&pq=" + (offlineQueue.length + heldScans.length) + "&st=" + encodeURIComponent(coaStation || ""), { redirect: "follow" });   // the sheet warns Start New Training while scans wait here
+    const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now() + "&pq=" + (offlineQueue.length + heldScans.length) + "&st=" + encodeURIComponent(coaStation || "") + COA_Q, { redirect: "follow" });   // the sheet warns Start New Training while scans wait here
     const data = await res.json();
     coaApplySheet_(data);
-    try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: SCRIPT_URL, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total, program: data.program, evalQr: data.evalQr, testMode: data.testMode } })); } catch (eS) { /* not kept */ }
+    try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: COA_SRC, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total, program: data.program, evalQr: data.evalQr, testMode: data.testMode } })); } catch (eS) { /* not kept */ }
   } catch (err) {
     console.warn("Could not refresh the attendance numbers:", err);
     const titleEl = coaEl("event-title");
@@ -587,7 +597,7 @@ async function refreshAttendanceCount() {
 }
 
 // ---- RECENT SCANS on this device (kept for today, also after a reload)
-const COA_RECENT_KEY = "coaRecentScans";
+const COA_RECENT_KEY = "coaRecentScans" + (COA_TID ? "_" + COA_TID : "");
 let coaRecent = [];
 function coaRecentLoad_() {
   try { const v = JSON.parse(localStorage.getItem(COA_RECENT_KEY) || "{}"); coaRecent = v && v.day === new Date().toDateString() && Array.isArray(v.list) ? v.list : []; } catch (e) { coaRecent = []; }
@@ -888,7 +898,7 @@ async function postToBackend(payload) {
     method: "POST",
     mode: "cors",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ apiKey: API_KEY, userAgent: navigator.userAgent, station: coaStation, ...payload })
+    body: JSON.stringify({ apiKey: API_KEY, userAgent: navigator.userAgent, station: coaStation, ...payload, ...COA_AUTH })
   });
   if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
   return response.json();
@@ -1442,13 +1452,13 @@ function coaLoadAssets_(t) {
   if (!t || typeof t.assetRev !== "string" || COA_ASSETS.rev === t.assetRev || COA_ASSETS.loading) return;
   COA_ASSETS.loading = true;
   const sep = SCRIPT_URL.includes("?") ? "&" : "?";
-  fetch(SCRIPT_URL + sep + "assets=1&t=" + Date.now(), { redirect: "follow" }).then(r => r.json()).then(d => {
+  fetch(SCRIPT_URL + sep + "assets=1&t=" + Date.now() + COA_Q, { redirect: "follow" }).then(r => r.json()).then(d => {
     const a = (d && d.assets) || {};
     COA_ASSETS.office = coaPic_(a.office); COA_ASSETS.agency = coaPic_(a.agency); COA_ASSETS.bg = coaPic_(a.bg);
     COA_ASSETS.rev = typeof a.rev === "string" ? a.rev : t.assetRev;
     COA_ASSETS.loading = false;
-    try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: SCRIPT_URL, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: COA_ASSETS.bg })); }
-    catch (eK) { try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: SCRIPT_URL, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: "" })); } catch (eK2) { /* too large to keep */ } }
+    try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: COA_SRC, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: COA_ASSETS.bg })); }
+    catch (eK) { try { localStorage.setItem(COA_ASSET_KEY, JSON.stringify({ url: COA_SRC, rev: COA_ASSETS.rev, office: COA_ASSETS.office, agency: COA_ASSETS.agency, bg: "" })); } catch (eK2) { /* too large to keep */ } }
     applyScannerTheme(window.__coaTheme);                          // shows them now
   }).catch(() => { COA_ASSETS.loading = false; });
 }
