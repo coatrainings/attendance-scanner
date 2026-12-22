@@ -789,3 +789,9 @@ body.coa-night .cam-recent { background: rgba(17,24,39,.9); }
 .me-times { margin-top: 4px; font-variant-numeric: tabular-nums; color: #334155; font-size: .92rem; }
 .me-note { color: #64748b; font-size: .85rem; }
 .me-foot { padding: 10px 20px 16px; color: #64748b; font-size: .85rem; border-top: 1px solid #eef0f3; }
+
+/* a scan the sheet refused after "Scanned" was shown: a strip at the top, over the header, until tapped or 10 seconds */
+.coa-alerts { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 70; width: min(94vw, 760px); display: grid; gap: 8px; pointer-events: none; }
+.coa-alert { pointer-events: auto; display: block; width: 100%; text-align: left; border: 0; border-left: 8px solid #7f1d1d; border-radius: 10px; padding: .7em 1em; background: #b42318; color: #fff; font: inherit; font-size: clamp(.95rem, .85rem + .4vw, 1.2rem); box-shadow: 0 8px 24px rgba(15,23,42,.35); cursor: pointer; }
+.coa-alert b { display: block; } .coa-alert span { display: block; font-size: .85em; opacity: .95; }
+.r-dot.sending { background: #2563eb; }
