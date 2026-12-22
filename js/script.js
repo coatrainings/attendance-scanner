@@ -1,18 +1,14 @@
-// 1. Dynamic Script URL from ?scriptUrl= parameter with fallback
+// 1. The engine's link comes with the training's own scanner link (?scriptUrl=...&tid=...&k=...). There is no built-in link or key in this file.
 const urlParams = new URLSearchParams(window.location.search);
-const SCRIPT_URL = urlParams.get('scriptUrl') || "https://script.google.com/macros/s/AKfycbxCO3nqijuCoC3Cw-Oi9VMMWDSXnPZkCqYlRv_mhJ3AJr5_YKYPZBJ5IpUNeQO2souPfw/exec";
+const SCRIPT_URL = urlParams.get('scriptUrl') || "";
 
 // Live preview inside the Coordinator Console (Customize Scanner): ?preview=1 shows sample data, uses no camera,
 // sends nothing to the sheet and takes the look from the console (window messages) instead of the saved one
 const COA_PREVIEW = urlParams.get("preview") === "1";
 
-// 2. Secret Security Token (Must match SECRET_API_KEY in Code.gs)
-const API_KEY = "COA_SEMINAR_2026_SECURE_TOKEN_9981";
-
 const DEPLOYMENT_ID = (SCRIPT_URL.split("/s/")[1] || SCRIPT_URL).split("/")[0];
-// A training on the central engine (build 2026121624): the link also carries the training's ID (tid) and its scanner key (k). Both go with every request, and
-// everything this device keeps (queue, held scans, saved list, last title) is kept per training. A link WITHOUT tid (a training with its own script) uses
-// exactly the same names as before, so the scans already waiting on a device are found again.
+// The link carries the training's ID (tid) and its scanner key (k). Both go with every request, and everything this device keeps
+// (queue, held scans, saved list, last title) is kept per training.
 const COA_TID = String(urlParams.get("tid") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60);
 const COA_K = COA_TID ? String(urlParams.get("k") || "").replace(/[^a-f0-9]/g, "").slice(0, 64) : "";
 const COA_AUTH = COA_TID ? { tid: COA_TID, k: COA_K } : {};
@@ -20,6 +16,31 @@ const COA_Q = COA_TID ? "&tid=" + encodeURIComponent(COA_TID) + "&k=" + encodeUR
 const COA_SCOPE = DEPLOYMENT_ID + (COA_TID ? "_" + COA_TID : "");
 const COA_SRC = SCRIPT_URL + (COA_TID ? "#" + COA_TID : "");          // what a saved title or picture belongs to
 const QUEUE_STORAGE_KEY = "attendance_offline_queue_" + COA_SCOPE;
+// Opened without the training's link: nothing can be recorded, so the page says so (a scan is never sent, and never kept as if it would be)
+const COA_NO_LINK = !COA_PREVIEW && !(SCRIPT_URL && COA_TID && COA_K);
+const COA_NO_LINK_MSG = "Open this scanner from the training's link.";
+
+// ---- SCAN IDS: every scan gets its own ID on this device and keeps it while it waits in the queue, so the engine knows a scan that is sent again.
+// This device has one random ID too. Neither says anything about the phone or its user.
+function coaRandomId_(prefix, n) {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", b = new Uint8Array(n); crypto.getRandomValues(b);      // 32 signs
+  return prefix + Array.from(b, x => A[x % 32]).join("");
+}
+function coaScanId_() { return coaRandomId_("S-", 20); }
+const COA_DEVICE_KEY = "coaDeviceId";
+let coaDevice = "";
+function coaDeviceId_() {
+  if (coaDevice) return coaDevice;
+  try { const v = localStorage.getItem(COA_DEVICE_KEY) || ""; if (/^D-[A-Z0-9]{16}$/.test(v)) coaDevice = v; } catch (e) { coaDevice = ""; }
+  if (!coaDevice) { coaDevice = coaRandomId_("D-", 16); try { localStorage.setItem(COA_DEVICE_KEY, coaDevice); } catch (e) { /* this session only */ } }
+  return coaDevice;
+}
+// a check-in or walk-in tried again after its answer was lost (the same details, within 10 minutes) keeps its Scan ID
+let coaTry = null;
+function coaTryId_(what) {
+  if (!coaTry || coaTry.what !== what || Date.now() - coaTry.at > 600000) coaTry = { what: what, id: coaScanId_(), at: Date.now() };
+  return coaTry.id;
+}
 
 // ---- INSTANT NAMES: this training's participant list kept on the device, so the name shows the moment a QR code is read.
 // The sheet still checks and records every scan; its answer (Recorded, Late, Already Logged...) follows a moment later.
@@ -107,6 +128,10 @@ let isSyncing = false;
 
 // Initialize Offline Queue on startup
 let offlineQueue = JSON.parse(localStorage.getItem(QUEUE_STORAGE_KEY) || "[]");
+if (offlineQueue.some(x => x && !x.scanId)) {                        // scans kept by an older version of this page
+  offlineQueue.forEach(x => { if (x && !x.scanId) x.scanId = coaScanId_(); });
+  try { localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); } catch (e) { /* this session only */ }
+}
 // Scans the sheet no longer accepts (for example saved before Start New Training made new QR codes): kept aside on this device,
 // never deleted, so they do not hold up the scans behind them. Tap the network badge to download them as a CSV file.
 const HELD_STORAGE_KEY = "attendance_held_scans_" + COA_SCOPE;
@@ -148,6 +173,7 @@ function onScanSuccess(decodedText, decodedResult) {
 
 // One scan, from the camera or from a handheld scanner: sent now, or kept on this device when offline
 function coaSubmit_(decodedText, source) {
+  if (COA_NO_LINK) { playError(COA_NO_LINK_MSG, { title: "No Training" }); return; }
   // Clean raw scanned text (supports raw IDs and URLs containing ?id=)
   let scannedId = String(decodedText || "").trim();
   if (scannedId.includes("id=")) {
@@ -159,7 +185,7 @@ function coaSubmit_(decodedText, source) {
   const scanData = {
     id: scannedId,
     timestamp: new Date().toISOString(), // Actual moment of the scan (kept even if synced later)
-    userAgent: navigator.userAgent + (source === "handheld" ? " [handheld scanner]" : ""), // Metadata for audit log
+    scanId: coaScanId_(),                                                 // kept with the scan, also when it is sent again
     station: coaStation,                                                  // the name of this scanner station (kept with a scan saved offline)
     mode: coaGate ? "break" : ""                                          // Breaks mode: Out / Back at the gate, not the log-in / log-out
   };
@@ -205,8 +231,8 @@ function buildPayload(item) {
   return JSON.stringify({
     ...COA_AUTH,
     id: item.id,
-    apiKey: API_KEY,
-    userAgent: item.userAgent,
+    scanId: item.scanId || "",
+    deviceId: coaDeviceId_(),
     timestamp: item.timestamp, // Server uses this as the real scan time
     station: item.station || "",
     mode: item.mode || ""
@@ -290,7 +316,7 @@ async function syncOfflineQueue() {
   if (COA_PREVIEW) return;
   updateNetworkUI();
 
-  if (isSyncing || !navigator.onLine || offlineQueue.length === 0) return;
+  if (COA_NO_LINK || isSyncing || !navigator.onLine || offlineQueue.length === 0) return;
   isSyncing = true;
 
   let synced = 0;
@@ -582,6 +608,7 @@ function coaOfflineStart_() {
 
 // The numbers (Registered, Present, Absent), the title and the look, from the sheet; every 30 seconds
 async function refreshAttendanceCount() {
+  if (COA_NO_LINK) { const t = coaEl("event-title"); if (t) t.textContent = COA_NO_LINK_MSG; return; }
   if (!navigator.onLine) return;
   try {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
@@ -892,13 +919,14 @@ function manualEl(id) {
   return document.getElementById(id);
 }
 
-// Sends a request to the backend with the API key and device info attached
+// Sends a request to the backend with the training's link, the station and this device's ID
 async function postToBackend(payload) {
+  if (COA_NO_LINK) throw new Error(COA_NO_LINK_MSG);
   const response = await fetch(SCRIPT_URL, {
     method: "POST",
     mode: "cors",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ apiKey: API_KEY, userAgent: navigator.userAgent, station: coaStation, ...payload, ...COA_AUTH })
+    body: JSON.stringify({ station: coaStation, deviceId: coaDeviceId_(), ...payload, ...COA_AUTH })
   });
   if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
   return response.json();
@@ -1098,9 +1126,11 @@ async function confirmManual() {
       action: "manualCheckIn",
       pin: manualPin,
       id: manualSelected.id,
+      scanId: coaTryId_("manual|" + manualSelected.id),
       timestamp: new Date().toISOString()
     });
 
+    if (!coaServerBusy_(result.message)) coaTry = null;                                     // answered: the next one is a new check-in
     if (result.status === "success") {
       closeManualModal();
       playSuccess(result.message, { title: result.test ? "Test Check-in \u2014 Not Recorded" : "Checked In", person: result.person || manualSelected, late: result.late, recent: "Manual", test: !!result.test });
@@ -1154,8 +1184,10 @@ async function saveWalkIn() {
       action: "addWalkIn", pin: manualPin,
       surname: val("wi-surname"), firstName: val("wi-first"), middleInitial: val("wi-mi"), suffix: val("wi-suffix"), sex: val("wi-sex"),
       position: val("wi-position"), office: val("wi-office"), rank: val("wi-rank"), service: val("wi-service"), email: val("wi-email"),
+      scanId: coaTryId_("walkin|" + val("wi-surname") + "|" + val("wi-first") + "|" + val("wi-mi") + "|" + val("wi-suffix")),
       timestamp: new Date().toISOString()
     });
+    if (!coaServerBusy_(result.message)) coaTry = null;                                     // answered: the next one is a new walk-in
     if (result.status === "success") {
       if (result.participant) manualParticipants.push(result.participant);
       coaRosterRefresh_();
