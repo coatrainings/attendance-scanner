@@ -133,6 +133,19 @@ if (offlineQueue.some(x => x && !x.scanId)) {                        // scans ke
   offlineQueue.forEach(x => { if (x && !x.scanId) x.scanId = coaScanId_(); });
   try { localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); } catch (e) { /* this session only */ }
 }
+// ---- "SCANNED" AT ONCE (Instant Names): the scan is kept here from the moment it is read until the sheet answers, so nothing is lost when the page is
+// closed too early. Scans still here when the page opens join the waiting scans above; their Scan IDs stop a second row.
+const SENDING_STORAGE_KEY = "attendance_sending_" + COA_SCOPE;
+let coaSending = [];
+function coaSendingSave_() { try { localStorage.setItem(SENDING_STORAGE_KEY, JSON.stringify(coaSending)); return true; } catch (e) { return false; } }
+function coaSendingDone_(item) { coaSending = coaSending.filter(x => x.scanId !== item.scanId); coaSendingSave_(); }
+try {
+  const left = JSON.parse(localStorage.getItem(SENDING_STORAGE_KEY) || "[]") || [];
+  if (left.length) {
+    left.forEach(x => { if (x && x.scanId && !offlineQueue.some(q => q.scanId === x.scanId)) offlineQueue.push(x); });
+    localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); localStorage.removeItem(SENDING_STORAGE_KEY);
+  }
+} catch (e) { console.warn("The scans that were being sent could not be read"); }
 // Scans the sheet no longer accepts (for example saved before Start New Training made new QR codes): kept aside on this device,
 // never deleted, so they do not hold up the scans behind them. Tap the network badge to download them as a CSV file.
 const HELD_STORAGE_KEY = "attendance_held_scans_" + COA_SCOPE;
@@ -160,19 +173,19 @@ window.addEventListener("offline", updateNetworkUI);
 // ====================================================
 
 function onScanSuccess(decodedText, decodedResult) {
-  // Cooldown Lock: Prevent rapid double-scans (also paused while the Manual Check-in window is open)
-  if (window.isProcessingScan || manualOpen) return;
-  window.isProcessingScan = true;
-
-  coaSubmit_(decodedText, "camera");
-
-  // Release camera cooldown lock after 3 seconds
-  setTimeout(() => {
-    window.isProcessingScan = false;
-  }, 3000);
+  // Prevents double scans (also paused while the Manual Check-in window is open): the next code is read after 3 seconds, or after 1 second
+  // when this scan showed "Scanned" at once. The same code is never read again within 3 seconds.
+  const now = performance.now();
+  if (manualOpen || now < coaCamNext) return;
+  Object.keys(coaCamRead).forEach(t => { if (now - coaCamRead[t] >= 3000) delete coaCamRead[t]; });
+  if (coaCamRead[decodedText] !== undefined) return;
+  coaCamRead[decodedText] = now;
+  coaCamNext = now + 3000;
+  if (coaSubmit_(decodedText, "camera")) coaCamNext = now + 1000;
 }
+let coaCamNext = 0; const coaCamRead = {};
 
-// One scan, from the camera or from a handheld scanner: sent now, or kept on this device when offline
+// One scan, from the camera or from a handheld scanner: sent now, or kept on this device when offline. True when "Scanned" was shown at once.
 function coaSubmit_(decodedText, source) {
   if (COA_NO_LINK) { playError(COA_NO_LINK_MSG, { title: "No Training" }); return; }
   // Clean raw scanned text (supports raw IDs and URLs containing ?id=)
@@ -194,7 +207,7 @@ function coaSubmit_(decodedText, source) {
   if (coaLookup) {                                                        // My Attendance: this scan only shows the participant's record
     coaLookupSet_(false);
     if (!navigator.onLine || COA_PREVIEW) { playError("No internet right now, so your attendance cannot be looked up. Please try again later or ask the coordinator.", { title: "My Attendance" }); return; }
-    scanData.mode = "lookup";
+    scanData.mode = "lookup"; coaCardSeq = 0;
     coaSetStatus_("busy", "Looking up\u2026", "");
     sendScanToBackend(scanData);
     return;
@@ -202,6 +215,13 @@ function coaSubmit_(decodedText, source) {
 
   if (navigator.onLine) {
     const hit = COA_PREVIEW ? null : coaRosterFind_(scannedId);
+    if (hit && !COA_TEST && !coaGate) {
+      if (coaSeen[hit.id] && Date.now() - coaSeen[hit.id] < 60000) {        // the 1-minute rule, answered here
+        playError("<strong>" + coaEsc_(hit.name) + "</strong><br><small>This QR code was read on this device less than a minute ago. Nothing new was sent.</small>", { title: "Already Scanned", person: hit });
+        return false;
+      }
+      if (coaAtOnce_(scanData, hit)) return true;
+    }
     if (hit) coaShowPending_(hit);                                        // instant name; the sheet's answer replaces the line above it
     sendScanToBackend(scanData);
   } else if (COA_TEST) {
@@ -210,8 +230,62 @@ function coaSubmit_(decodedText, source) {
     saveToOfflineQueue(scanData);
   }
 }
+function coaEsc_(t) { const d = document.createElement("div"); d.textContent = String(t || ""); return d.innerHTML; }
+let coaSeen = {};                     // number -> when it was last read at once on this device
+let coaCardSeq = 0;                   // the at-once scan whose card is on the screen (0: another card)
+// "Scanned" at once: kept on the device, shown, then sent behind it. False when the device cannot keep it: then the scan waits for the sheet, as without this.
+function coaAtOnce_(scanData, hit) {
+  scanData.atOnce = true;
+  coaSending.push(scanData);
+  if (!coaSendingSave_()) { coaSending.pop(); delete scanData.atOnce; return false; }
+  Object.keys(coaSeen).forEach(k => { if (Date.now() - coaSeen[k] >= 60000) delete coaSeen[k]; });
+  coaSeen[hit.id] = Date.now();
+  playSuccess("<strong>" + coaEsc_(hit.name) + "</strong><br><small>Sending to the sheet\u2026</small>", { title: "Scanned", person: hit, silent: true });
+  coaCardSeq = scanData.seq;
+  coaRecentAdd_({ name: hit.name, status: "sending", note: "Sending", id: scanData.scanId });
+  sendScanToBackend(scanData);
+  return true;
+}
+// the sheet's answer for a scan shown at once: also used when the scan was sent again later
+function coaAtOnceAnswer_(scanData, data) {
+  const hit = coaRosterFind_(scanData.id), person = data.person || hit || { id: scanData.id }, ok = data.status === "success", msg = data.message || "Scan not recorded";
+  const o = { person: person, late: data.late, recent: typeof data.recent === "string" ? data.recent : true, test: !!data.test };
+  if (data.kind === "warn" || data.kind === "info") o.kind = data.kind;
+  if (typeof data.title === "string") o.title = data.title;
+  const line = coaRecentOf_(o, ok ? "success" : "error", msg);
+  if (ok && !line.note) line.note = "Recorded";
+  coaRecentUpdate_(scanData.scanId, line);
+  if (coaCardShown_(scanData)) showScanResult(Object.assign({ kind: ok ? "success" : "error", msg: msg }, o, { recent: false }));   // no second sound
+  if (ok) return;
+  delete coaSeen[String(scanData.id).replace(/-[A-Za-z0-9]{4}$/, "")];     // refused: this person may be scanned again at once
+  coaSound_(errorAudio);
+  coaAlert_(line.name, coaTitleFor_("error", msg), coaStrip_(msg));
+}
+// is this scan's card (or its name) still on the screen?
+function coaCardShown_(scanData) { const box = document.querySelector(".pinfo"); return coaCardSeq === scanData.seq && !!box && !box.classList.contains("waiting"); }
+// not answered: it joins the waiting scans, without covering the person now at the scanner
+function coaAtOnceKeep_(scanData, busy) {
+  offlineQueue.push(scanData);
+  localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue));
+  coaRecentUpdate_(scanData.scanId, { status: "offline", note: "Waiting to send" });
+  if (coaCardShown_(scanData)) showScanResult({ kind: "warn", title: "Kept on This Device", person: coaRosterFind_(scanData.id) || { id: scanData.id },
+    msg: busy ? "The sheet is busy right now. The scan is sent again by itself." : "No answer from the sheet yet. The scan is sent again by itself." });
+  updateNetworkUI();
+  coaRetrySoon_();
+}
+// a scan refused after "Scanned" was shown: a strip at the top, until tapped or 10 seconds
+function coaAlert_(name, title, msg) {
+  const box = coaEl("coa-alerts"); if (!box) return;
+  const b = document.createElement("button"), t = document.createElement("b"), m = document.createElement("span");
+  b.type = "button"; b.className = "coa-alert"; b.title = "Tap to close";
+  t.textContent = name + " \u2014 " + title; m.textContent = msg;
+  b.append(t, m); b.onclick = () => b.remove();
+  box.appendChild(b); while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => b.remove(), 10000);
+}
 // the name at once, while the sheet records the scan
 function coaShowPending_(p) {
+  coaCardSeq = 0;
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   const nm = document.createElement("b"); nm.textContent = p.name;
   coaSetStatus_("busy", "Recording\u2026", nm.outerHTML);
@@ -244,11 +318,14 @@ function buildPayload(item) {
 
 function sendScanToBackend(scanData) {
   const sentAt = performance.now();
+  const stop = scanData.atOnce ? new AbortController() : null;            // nobody waits at the screen for it: after 45 seconds it joins the waiting scans
+  const stopTimer = stop ? setTimeout(() => stop.abort(), 45000) : null;
   fetch(SCRIPT_URL, {
     method: "POST",
     mode: "cors",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: buildPayload(scanData)
+    body: buildPayload(scanData),
+    ...(stop ? { signal: stop.signal } : {})
   })
     .then(response => {
       if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
@@ -259,6 +336,14 @@ function sendScanToBackend(scanData) {
       if (scanData.mode === "lookup") {                                    // My Attendance: shown, never recorded
         if (data.status === "success" && data.lookup) { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaLookupShow_(data); }
         else playError(data.message || "Your attendance could not be looked up.", { title: "My Attendance" });
+        return;
+      }
+      if (scanData.atOnce) {                                                // "Scanned" was shown already
+        clearTimeout(stopTimer);
+        if (data.status !== "success" && coaServerBusy_(data.message)) coaAtOnceKeep_(scanData, true); else coaAtOnceAnswer_(scanData, data);
+        coaSendingDone_(scanData);                                          // after it is in the waiting scans, when it is kept
+        if (data.breaks !== undefined) coaBreaksSet_(data.breaks);
+        if (data.status === "success") refreshAttendanceCount();
         return;
       }
       const older = scanData.seq !== coaScanSeq;                          // another scan came after this one: only the recent list is updated
@@ -283,6 +368,11 @@ function sendScanToBackend(scanData) {
     .catch(err => {
       if (scanData.mode === "lookup") { playError("Your attendance could not be looked up (no connection). Please try again.", { title: "My Attendance" }); return; }
       console.warn("Network request failed. Saving scan to offline queue.", err);
+      if (scanData.atOnce) {
+        clearTimeout(stopTimer);
+        if (coaSending.some(x => x.scanId === scanData.scanId)) { coaAtOnceKeep_(scanData, false); coaSendingDone_(scanData); }
+        return;
+      }
       if (COA_TEST) coaTestOffline_(scanData); else saveToOfflineQueue(scanData);
     });
 }
@@ -326,6 +416,7 @@ async function syncOfflineQueue() {
 
   let synced = 0;
   let skipped = 0;
+  let quiet = true;                                                       // only scans already shown as "Scanned": no message over the person now at the scanner
 
   try {
     while (offlineQueue.length > 0) {
@@ -341,6 +432,7 @@ async function syncOfflineQueue() {
 
       const result = await response.json();
       const msg = result.message || "";
+      if (!item.atOnce) quiet = false;
 
       // Final answers: logged, already logged, or ID not in Masterlist.
       // Anything else (bad key, missing sheet, server error) keeps the scan queued.
@@ -350,6 +442,7 @@ async function syncOfflineQueue() {
         msg.includes("ID Not Found");
       if (!isFinal && msg.includes("not valid for this training")) {   // the sheet will never accept it: keep it aside, go on with the rest
         coaHoldScan_(item, msg); offlineQueue.shift(); skipped++;
+        if (item.atOnce) coaAtOnceAnswer_(item, result);
         if (offlineQueue.length > 0) localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(offlineQueue)); else localStorage.removeItem(QUEUE_STORAGE_KEY);
         updateNetworkUI(); continue;
       }
@@ -363,10 +456,13 @@ async function syncOfflineQueue() {
       } else {
         localStorage.removeItem(QUEUE_STORAGE_KEY);
       }
+      if (item.atOnce) coaAtOnceAnswer_(item, result);
       updateNetworkUI();
     }
 
-    if (skipped === 0) {
+    if (quiet) {
+      /* the recent list shows them */
+    } else if (skipped === 0) {
       playSuccess(`All ${synced} scan(s) saved on this device were sent to the sheet.`, { title: "Back Online", keep: true });
     } else {
       playSuccess(`${synced} scan(s) saved on this device were sent. ${skipped} skipped (already logged or not in the Masterlist).`, { title: "Back Online", keep: true });
@@ -386,19 +482,14 @@ async function syncOfflineQueue() {
 // ====================================================
 
 let COA_SOUND = true;                                               // the console can turn the scan sounds off
+function coaSound_(audio) { if (audio && COA_SOUND) { audio.currentTime = 0; audio.play().catch(() => {}); } }
 function playSuccess(msg, o) {
-  if (successAudio && COA_SOUND) {
-    successAudio.currentTime = 0;
-    successAudio.play().catch(() => {});
-  }
+  coaSound_(successAudio);
   showScanResult(Object.assign({ kind: "success", msg: msg }, o || {}));
 }
 
 function playError(msg, o) {
-  if (errorAudio && COA_SOUND) {
-    errorAudio.currentTime = 0;
-    errorAudio.play().catch(() => {});
-  }
+  coaSound_(errorAudio);
   showScanResult(Object.assign({ kind: "error", msg: msg }, o || {}));
 }
 
@@ -459,6 +550,7 @@ function showScanResult(o) {
   }
   if (o.test && kind === "success" && !o.title) o = Object.assign({}, o, { title: "Test Scan \u2014 Not Recorded" });   // test mode: checked, not recorded
   if (o.quiet) { if (o.recent) coaRecentFromResult_(o, kind, msg); return; }       // the answer for an older scan: the newer name stays on screen
+  coaCardSeq = 0;                                                          // coaAtOnce_ sets it again for its own card
   let person = o.person || null;
   if (person && !person.name && kind === "success") {                     // an older sheet: the name is the bold part of the message
     const m = msg.match(/<strong>([^<]+)<\/strong>/i); if (m) person = Object.assign({}, person, { name: m[1] });
@@ -466,20 +558,21 @@ function showScanResult(o) {
   coaSetStatus_(kind, o.title || coaTitleFor_(kind, msg), coaSafeHtml_(kind === "success" && !o.title ? msg : msg.replace(/^(already logged!?|id not found in masterlist:?)\s*(<br\s*\/?>)?/i, "")) || "&nbsp;");
   if (person && (person.name || person.id) && kind !== "error") coaSetPerson_(person, person.when ? new Date(person.when) : null);
   else if (person && person.name) coaSetPerson_(person, null);
-  if (kind === "success" || o.late) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
+  if ((kind === "success" || o.late) && !o.silent) coaSpeak_(msg);                              // read the greeting aloud (when turned on)
   if (o.recent) coaRecentFromResult_(o, kind, msg);                              // the recent scans list
   clearTimeout(coaStatusTimer); clearTimeout(coaPersonTimer);
   const showMs = o.keep ? Math.max(8000, COA_RESULT_MS) : COA_RESULT_MS;        // how long a result stays (Customize Scanner: 3, 5 or 10 seconds)
   coaStatusTimer = setTimeout(() => coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg), showMs);
   coaPersonTimer = setTimeout(() => coaSetPerson_(null), showMs + 10000);   // the name stays a little longer, then the card is cleared
 }
-function coaRecentFromResult_(o, kind, msg) {
+function coaRecentFromResult_(o, kind, msg) { coaRecentAdd_(coaRecentOf_(o, kind, msg)); }
+function coaRecentOf_(o, kind, msg) {
   {
     const p = o.person || {}, sid = String(p.id || "").replace(/^(\d+)-[A-Za-z0-9]{4}$/, "$1");
     const status = o.test ? "test" : o.recent === "offline" ? "offline" : kind === "error" ? "error" : o.late ? "late" : "ok";
     const note = status === "test" ? "Test, not recorded" : status === "error" ? coaTitleFor_("error", msg) : status === "late" ? "Late" : status === "offline" ? "Saved offline" : (typeof o.recent === "string" ? o.recent : "");
     const invalid = status === "error" && /not valid/i.test(coaStrip_(msg));
-    coaRecentAdd_({ name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note });
+    return { name: p.name || (invalid ? "Invalid QR code" : sid ? "No. " + sid : "Unknown code"), status: status, note: invalid ? "" : note };
   }
 }
 // kept for older code that still calls it
@@ -617,7 +710,7 @@ async function refreshAttendanceCount() {
   if (!navigator.onLine) return;
   try {
     const sep = SCRIPT_URL.includes("?") ? "&" : "?";
-    const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now() + "&pq=" + (offlineQueue.length + heldScans.length) + "&st=" + encodeURIComponent(coaStation || "") + COA_Q, { redirect: "follow" });   // the sheet warns Start New Training while scans wait here
+    const res = await fetch(SCRIPT_URL + sep + "t=" + Date.now() + "&pq=" + (offlineQueue.length + coaSending.length + heldScans.length) + "&st=" + encodeURIComponent(coaStation || "") + COA_Q, { redirect: "follow" });   // the sheet warns Start New Training while scans wait here
     const data = await res.json();
     coaApplySheet_(data);
     try { localStorage.setItem(COA_LAST_KEY, JSON.stringify({ day: new Date().toDateString(), url: COA_SRC, data: { theme: data.theme, title: data.title, schedule: data.schedule, present: data.present, total: data.total, program: data.program, evalQr: data.evalQr, testMode: data.testMode } })); } catch (eS) { /* not kept */ }
@@ -633,11 +726,23 @@ const COA_RECENT_KEY = "coaRecentScans" + (COA_TID ? "_" + COA_TID : "");
 let coaRecent = [];
 function coaRecentLoad_() {
   try { const v = JSON.parse(localStorage.getItem(COA_RECENT_KEY) || "{}"); coaRecent = v && v.day === new Date().toDateString() && Array.isArray(v.list) ? v.list : []; } catch (e) { coaRecent = []; }
+  coaRecent.forEach(e => { if (e.status === "sending") { e.status = "offline"; e.note = "Waiting to send"; } });   // the page was closed before the answer
   coaRecentRender_();
 }
 function coaRecentAdd_(e) {
-  coaRecent.unshift({ name: String(e.name || "").slice(0, 120), status: e.status, note: String(e.note || "").slice(0, 40), t: Date.now() });
+  coaRecent.unshift({ name: String(e.name || "").slice(0, 120), status: e.status, note: String(e.note || "").slice(0, 40), t: Date.now(), ...(e.id ? { id: e.id } : {}) });
   coaRecent = coaRecent.slice(0, 20);
+  coaRecentKeep_();
+}
+// the line of a scan shown at once: Sending, then what the sheet answered. A refusal whose line is gone gets a new one.
+function coaRecentUpdate_(id, e) {
+  const x = coaRecent.find(r => r.id === id);
+  if (!x) { if (e.status === "error") coaRecentAdd_(Object.assign({ id: id }, e)); return; }
+  if (e.name) x.name = String(e.name).slice(0, 120);
+  x.status = e.status; x.note = String(e.note || "").slice(0, 40);
+  coaRecentKeep_();
+}
+function coaRecentKeep_() {
   try { localStorage.setItem(COA_RECENT_KEY, JSON.stringify({ day: new Date().toDateString(), list: coaRecent })); } catch (err) { /* kept until the page closes */ }
   coaRecentRender_();
 }
