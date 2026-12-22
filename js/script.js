@@ -48,6 +48,7 @@ function coaTryId_(what) {
 // device key until two days after the training. Without it, the scanner simply waits for the sheet as before.
 const COA_ROSTER_KEY = "coaRoster_" + COA_SCOPE;
 let coaRoster = null;                 // { key, exp, at, map: { "14": { c: "K7Q2", n: "Juan D. Cruz", o: "Office" } } }
+let coaLastWait = 0;                  // how long the last recorded scan waited for its answer (milliseconds); sent once, with the next scan, for the Speed Log
 let coaScanSeq = 0;                   // the newest scan on this device (an older scan's answer does not replace the newer name)
 function coaRosterLoad_() {
   coaRoster = null;
@@ -228,7 +229,9 @@ function onScanError(errorMessage) {
 
 // Builds the request body so live scans and queued scans are sent identically
 function buildPayload(item) {
+  const wait = coaLastWait; coaLastWait = 0;
   return JSON.stringify({
+    ...(wait ? { lastWait: wait } : {}),
     ...COA_AUTH,
     id: item.id,
     scanId: item.scanId || "",
@@ -240,6 +243,7 @@ function buildPayload(item) {
 }
 
 function sendScanToBackend(scanData) {
+  const sentAt = performance.now();
   fetch(SCRIPT_URL, {
     method: "POST",
     mode: "cors",
@@ -251,6 +255,7 @@ function sendScanToBackend(scanData) {
       return response.json();
     })
     .then(data => {
+      if (data.status === "success" && !scanData.mode && !data.test && !data.already) coaLastWait = Math.max(1, Math.round(performance.now() - sentAt));
       if (scanData.mode === "lookup") {                                    // My Attendance: shown, never recorded
         if (data.status === "success" && data.lookup) { coaSetStatus_("idle", COA_IDLE.title, COA_IDLE.msg); coaLookupShow_(data); }
         else playError(data.message || "Your attendance could not be looked up.", { title: "My Attendance" });

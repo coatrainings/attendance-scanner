@@ -8,7 +8,7 @@
 //   - The Google Sheet (scans, numbers, logos): never kept here. Scans made offline wait on the device as before.
 // When this file changes, raise the version below so devices take the new list.
 // ====================================================
-const COA_CACHE = "coa-scanner-v8";
+const COA_CACHE = "coa-scanner-v9";
 
 // saved when the scanner is first opened with internet
 const COA_CORE = [
