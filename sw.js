@@ -8,7 +8,10 @@
 //   - The Google Sheet (scans, numbers, logos): never kept here. Scans made offline wait on the device as before.
 // When this file changes, raise the version below so devices take the new list.
 // ====================================================
-const COA_CACHE = "coa-scanner-v10";
+// All sites of one GitHub account share the browser's storage, so a copy published elsewhere (DEV) names its saved files after its own folder
+// and never deletes those of the published scanner.
+const COA_HOME = new URL("./", self.location).pathname, COA_MINE = COA_HOME === "/attendance-scanner/" ? "coa-scanner-" : "coa-scanner@" + COA_HOME + ":";
+const COA_CACHE = COA_MINE + "v11";
 
 // saved when the scanner is first opened with internet
 const COA_CORE = [
@@ -41,7 +44,7 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("coa-scanner-") && k !== COA_CACHE).map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith(COA_MINE) && k !== COA_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
